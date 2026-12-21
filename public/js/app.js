@@ -142,15 +142,41 @@ const mesh = new RtcMesh({
   },
 });
 
+// Identidade desta aba: recarregar/reconectar com a mesma sessão faz o
+// servidor substituir a presença antiga em vez de duplicar a pessoa.
+function sessionId() {
+  let id = sessionStorage.getItem('haven.session');
+  if (!id) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(12)),
+      (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+    sessionStorage.setItem('haven.session', id);
+  }
+  return id;
+}
+
+let reconnectDelay = 1000;
 function connect(hello) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   state.ws = new WebSocket(`${proto}://${location.host}/ws`);
-  state.ws.addEventListener('open', () => send(hello));
+  state.ws.addEventListener('open', () => {
+    reconnectDelay = 1000;
+    send({ ...hello, sessionId: sessionId() });
+  });
   state.ws.addEventListener('message', (event) => {
     try { handleMessage(JSON.parse(event.data)); } catch { /* mensagem inválida */ }
   });
   state.ws.addEventListener('close', () => {
-    if (joinedRoom && !leaving) toast('Conexão caiu. Recarrega a página para voltar à sala.');
+    if (leaving) return;
+    if (!joinedRoom) {
+      toast('Conexão caiu. Recarrega a página para voltar à sala.');
+      return;
+    }
+    // Caiu no meio da sessão: reconecta sozinho com a mesma sessão.
+    // O servidor substitui a presença antiga e a lista converge de
+    // novo em todas as telas, sem duplicar ninguém.
+    toast('Conexão caiu. Reconectando…');
+    setTimeout(() => { if (!leaving) connect(hello); }, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, 10_000);
   });
 }
 
@@ -169,7 +195,8 @@ function handleMessage(msg) {
       }
       break;
 
-    case 'joined':
+    case 'joined': {
+      const rejoining = joinedRoom;
       state.selfId = msg.selfId;
       state.room = msg.room;
       state.peers = msg.peers;
@@ -179,19 +206,36 @@ function handleMessage(msg) {
       state.roomName = msg.roomName || '';
       state.poll = msg.poll || null;
       mesh.setSelf(msg.selfId);
-      mesh.setFilmStreamId(msg.stream?.streamId ?? null);
+      mesh.setFilmStreamId(msg.stream?.streamId ?? state.localStream?.id ?? null);
+      if (rejoining) mesh.resetPeers(); // pares antigos morreram com o id antigo
       mesh.syncPeers(msg.peers.map((p) => p.id));
-      enterRoom();
+      if (rejoining) { renderPeople(); renderStage(); renderPoll(); } else enterRoom();
+      if (rejoining) {
+        // Retoma o que esta aba já estava fazendo antes da queda.
+        if (state.micOn) send({ type: 'mic-state', on: true });
+        if (state.localStream && !state.streamerId) {
+          send({
+            type: 'start-stream', source: state.localSource || 'screen',
+            title: state.stream?.title || '', streamId: state.localStream.id,
+          });
+        }
+        toast('Reconectado à sala.');
+      }
       if (state.stream) recordSessionOnce();
       break;
+    }
 
     case 'presence': {
-      const before = new Set(state.peers.map((p) => p.id));
+      const before = new Map(state.peers.map((p) => [p.id, p]));
       state.peers = msg.peers;
       state.streamerId = msg.streamerId;
       mesh.syncPeers(msg.peers.map((p) => p.id));
       for (const peer of msg.peers) {
         if (!before.has(peer.id) && peer.id !== state.selfId) systemChat(`${peer.name} entrou na sala`);
+      }
+      const now = new Set(msg.peers.map((p) => p.id));
+      for (const peer of before.values()) {
+        if (!now.has(peer.id) && peer.id !== state.selfId) systemChat(`${peer.name} saiu da sala`);
       }
       renderPeople();
       renderStage();

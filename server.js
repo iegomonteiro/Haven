@@ -20,7 +20,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 // Chave publishable: pública por design; a segurança vem do RLS.
-const SUPABASE_URL = 'https://wfndayncybtgfmcixtqg.supabase.co';
+// Sobrescrevível só para teste local (banco falso); em produção é o projeto real.
+const SUPABASE_URL = process.env.HAVEN_SUPABASE_URL || 'https://wfndayncybtgfmcixtqg.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_iY6y_K20wqKWyQUx1HcVVg_gR5XtIeT';
 
 const app = express();
@@ -88,6 +89,11 @@ const rooms = new Map(); // código -> { code, peers: Map<id, peer>, streamerId,
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem letras/dígitos confusos
 
 function createRoom(code = newRoomCode(), { fixed = false, name = '' } = {}) {
+  // Nunca sobrescrever uma sala viva com o mesmo código: quem já está
+  // dentro ficaria preso num objeto órfão, invisível para os próximos
+  // que entram — a sala partia em grupos que não se viam (21/12/2026).
+  const existing = rooms.get(code);
+  if (existing) return existing;
   const room = {
     code, peers: new Map(), streamerId: null,
     stream: null, state: null, emptySince: Date.now(),
@@ -95,6 +101,29 @@ function createRoom(code = newRoomCode(), { fixed = false, name = '' } = {}) {
   };
   rooms.set(room.code, room);
   return room;
+}
+
+// Resolução de sala em voo único por código: depois de um restart a
+// sala fixa não está em memória e a primeira entrada consulta o banco.
+// Se três aparelhos entrarem ao mesmo tempo nessa janela, todos esperam
+// a MESMA resolução e caem na MESMA sala — sem isso, cada um criava a
+// sua cópia e cada tela enxergava um par diferente de pessoas.
+const roomResolutions = new Map(); // código -> Promise<room|null>
+function resolveRoom(code) {
+  const live = rooms.get(code);
+  if (live) return Promise.resolve(live);
+  let pending = roomResolutions.get(code);
+  if (!pending) {
+    pending = (async () => {
+      // Sala fixa sobrevive a restart: reconhece pelo banco e recria
+      // a sala em memória com o mesmo código e nome.
+      const fixed = await fixedRoom(code);
+      if (!fixed) return rooms.get(code) ?? null;
+      return createRoom(fixed.code, { fixed: true, name: fixed.name });
+    })().finally(() => roomResolutions.delete(code));
+    roomResolutions.set(code, pending);
+  }
+  return pending;
 }
 
 // Sala fixa guardada no banco: consulta leve com cache curto, só na
@@ -216,45 +245,66 @@ wss.on('connection', (ws) => {
 
     // ---- entrada na sala (criar ou entrar com código)
     if (msg.type === 'create' || msg.type === 'join') {
-      if (peer.room) return;
-      peer.name = cleanText(msg.name, 24) || 'Convidado';
-      peer.color = cleanColor(msg.color);
-      peer.avatarStyle = cleanAvatarStyle(msg.avatarStyle);
-      peer.avatarSeed = cleanSeed(msg.avatarSeed);
-      peer.userId = cleanUuid(msg.userId);
+      if (peer.room || peer.joining) return;
+      peer.joining = true;
+      try {
+        peer.name = cleanText(msg.name, 24) || 'Convidado';
+        peer.color = cleanColor(msg.color);
+        peer.avatarStyle = cleanAvatarStyle(msg.avatarStyle);
+        peer.avatarSeed = cleanSeed(msg.avatarSeed);
+        peer.userId = cleanUuid(msg.userId);
+        // Identidade da aba/aparelho: recarregar ou reconectar com a
+        // mesma sessão substitui a presença antiga em vez de duplicar
+        // a pessoa na lista (ou deixar um fantasma até o heartbeat).
+        peer.sessionId = cleanSeed(msg.sessionId);
 
-      let room;
-      if (msg.type === 'create') {
-        room = createRoom();
-      } else {
-        const code = cleanText(msg.room, 12).toUpperCase();
-        room = rooms.get(code);
-        if (!room) {
-          // Sala fixa sobrevive a restart: reconhece pelo banco e
-          // recria a sala em memória com o mesmo código e nome.
-          const fixed = await fixedRoom(code);
-          if (fixed) room = createRoom(fixed.code, { fixed: true, name: fixed.name });
+        let room;
+        if (msg.type === 'create') {
+          room = createRoom();
+        } else {
+          const code = cleanText(msg.room, 12).toUpperCase();
+          room = await resolveRoom(code);
+          if (!room) return send(peer, { type: 'error', code: 'room-not-found', message: 'Sala não encontrada. Confere o código.' });
         }
-        if (!room) return send(peer, { type: 'error', code: 'room-not-found', message: 'Sala não encontrada. Confere o código.' });
-      }
 
-      peer.room = room;
-      room.emptySince = null;
-      room.peers.set(peer.id, peer);
-      send(peer, {
-        type: 'joined',
-        selfId: peer.id,
-        room: room.code,
-        peers: [...room.peers.values()].map(publicPeer),
-        streamerId: room.streamerId,
-        stream: room.stream,
-        state: room.state,
-        roomName: room.name || '',
-        fixed: Boolean(room.fixed),
-        poll: pollView(room, peer.id),
-      });
-      broadcast(room, presence(room), peer.id);
-      return;
+        if (peer.sessionId) {
+          for (const other of [...room.peers.values()]) {
+            if (other.sessionId !== peer.sessionId) continue;
+            room.peers.delete(other.id);
+            other.room = null; // o close dela não mexe mais na sala
+            if (room.streamerId === other.id) {
+              room.streamerId = null;
+              room.stream = null;
+              room.state = null;
+              broadcast(room, { type: 'stream-stopped' });
+            }
+            try { other.ws.terminate(); } catch { /* já caiu */ }
+          }
+        }
+
+        peer.room = room;
+        room.emptySince = null;
+        room.peers.set(peer.id, peer);
+        send(peer, {
+          type: 'joined',
+          selfId: peer.id,
+          room: room.code,
+          peers: [...room.peers.values()].map(publicPeer),
+          streamerId: room.streamerId,
+          stream: room.stream,
+          state: room.state,
+          roomName: room.name || '',
+          fixed: Boolean(room.fixed),
+          poll: pollView(room, peer.id),
+        });
+        // Presença completa para TODOS, incluindo quem acabou de
+        // entrar: a lista autoritativa é uma só e todas as telas
+        // convergem para ela a cada entrada/saída/reconexão.
+        broadcast(room, presence(room));
+        return;
+      } finally {
+        peer.joining = false;
+      }
     }
 
     const room = peer.room;
@@ -399,6 +449,10 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     const room = peer.room;
     if (!room) return;
+    peer.room = null;
+    // Só limpa se esta conexão ainda é a presença registrada: uma
+    // sessão substituída na reconexão não apaga quem tomou o lugar.
+    if (room.peers.get(peer.id) !== peer) return;
     room.peers.delete(peer.id);
     if (room.streamerId === peer.id) {
       room.streamerId = null;

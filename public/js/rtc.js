@@ -332,7 +332,16 @@ export class RtcMesh {
     return { sample, ...worst, limitation, sourceFps };
   }
 
-  close() {
+  /**
+   * Reconexão da sinalização: o servidor deu um id novo e os outros
+   * aparelhos derrubaram o par antigo, então as conexões daqui também
+   * recomeçam do zero — syncPeers recria cada par já com filme/voz.
+   */
+  resetPeers() {
     for (const id of [...this.peers.keys()]) this.#dropPeer(id);
+  }
+
+  close() {
+    this.resetPeers();
   }
 }
