@@ -43,6 +43,13 @@
         <div id="color-row" class="color-row" role="radiogroup" aria-label="Cor do avatar"></div>
       </div>
 
+      <details class="avatar-picker">
+        <summary>Escolher avatar</summary>
+        <div id="avatar-categories" class="avatar-categories" role="tablist" aria-label="Tipos de avatar"></div>
+        <div id="avatar-grid" class="avatar-grid" aria-label="Opções de avatar"></div>
+        <button id="avatar-shuffle" type="button" class="btn btn-ghost btn-small">Embaralhar opções</button>
+      </details>
+
       <div class="field">
         <span>Quando criar, você vai transmitir</span>
         <div id="source-choice" class="source-choice" role="radiogroup" aria-label="Fonte da transmissão">
@@ -63,6 +70,64 @@
       </div>
 
       <p id="home-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <section id="account-card" class="card" aria-label="Conta">
+      <div id="account-guest">
+        <h2 class="section-title">Conta HAVEN</h2>
+        <p class="section-note">Com conta, tu ganha salas fixas, amigos, convites e histórico. Sem conta, entra rápido como visitante mesmo.</p>
+        <label class="field"><span>E-mail</span>
+          <input id="auth-email" type="email" autocomplete="email" placeholder="teu@email.com">
+        </label>
+        <label class="field"><span>Senha</span>
+          <input id="auth-password" type="password" autocomplete="current-password" placeholder="••••••">
+        </label>
+        <div class="row-actions">
+          <button id="auth-signin" class="btn btn-primary">Entrar</button>
+          <button id="auth-signup" class="btn btn-ghost">Criar conta</button>
+        </div>
+        <p id="auth-message" class="section-note" role="status" hidden></p>
+      </div>
+      <div id="account-user" hidden>
+        <div class="account-head">
+          <img id="account-avatar" class="avatar-img" alt="">
+          <div>
+            <strong id="account-name"></strong>
+            <p class="section-note">Teu código de amigo: <button id="friend-code" class="code-copy" title="Copiar código de amigo"></button></p>
+          </div>
+          <button id="auth-signout" class="btn btn-ghost btn-small">Sair</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="invites-card" class="card" aria-label="Convites" hidden>
+      <h2 class="section-title">Convites</h2>
+      <ul id="invites-list" class="simple-list"></ul>
+    </section>
+
+    <section id="fixed-card" class="card" aria-label="Salas fixas" hidden>
+      <h2 class="section-title">Minhas salas fixas</h2>
+      <p class="section-note">Sobrevivem a restart: o código é sempre o mesmo.</p>
+      <ul id="fixed-list" class="simple-list"></ul>
+      <div class="join-row">
+        <input id="fixed-name" type="text" maxlength="40" placeholder="Nome da sala fixa">
+        <button id="fixed-create" class="btn btn-ghost">Criar fixa</button>
+      </div>
+    </section>
+
+    <section id="friends-card" class="card" aria-label="Amigos" hidden>
+      <h2 class="section-title">Amigos</h2>
+      <ul id="friends-list" class="simple-list"></ul>
+      <div class="join-row">
+        <input id="friend-query" type="text" maxlength="32" placeholder="Nome ou código de amigo">
+        <button id="friend-add" class="btn btn-ghost">Adicionar</button>
+      </div>
+      <p id="friends-message" class="section-note" role="status" hidden></p>
+    </section>
+
+    <section id="history-card" class="card" aria-label="Histórico" hidden>
+      <h2 class="section-title">Histórico</h2>
+      <ul id="history-list" class="simple-list"></ul>
     </section>
 
     <p class="home-note">Quem transmite controla o filme. A qualidade trava no melhor ponto que o aparelho aguenta — sem oscilar, sem travar.</p>

@@ -9,6 +9,7 @@
 import { RtcMesh } from './rtc.js';
 import { QualityLock, STEPS } from './quality.js';
 import { initProfileForm, loadProfile } from './profile.js';
+import { avatarUrl } from './account.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -28,6 +29,8 @@ const state = {
   statsTimer: null,
   lastSample: null,
   controlsTimer: null,
+  roomName: '',
+  poll: null,
 };
 
 const isStreamer = () => state.streamerId && state.streamerId === state.selfId;
@@ -167,9 +170,12 @@ function handleMessage(msg) {
       state.streamerId = msg.streamerId;
       state.stream = msg.stream;
       state.playback = msg.state;
+      state.roomName = msg.roomName || '';
+      state.poll = msg.poll || null;
       mesh.setSelf(msg.selfId);
       mesh.syncPeers(msg.peers.map((p) => p.id));
       enterRoom();
+      if (state.stream) recordSessionOnce();
       break;
 
     case 'presence': {
@@ -193,6 +199,11 @@ function handleMessage(msg) {
       floatReaction(msg.emoji);
       break;
 
+    case 'poll':
+      state.poll = msg.poll;
+      renderPoll();
+      break;
+
     case 'signal':
       mesh.handleSignal(msg.from, msg.data);
       break;
@@ -203,6 +214,7 @@ function handleMessage(msg) {
       state.playback = { playing: true, time: 0, duration: 0, at: Date.now() };
       renderPeople();
       renderStage();
+      recordSessionOnce();
       break;
 
     case 'stream-stopped':
@@ -233,9 +245,13 @@ function enterRoom() {
   $('room-code-label').textContent = state.room;
   showOnly('room'); // a sala é a página: palco visível de cara, sem rolar
   history.replaceState(null, '', `/sala/${state.room}`);
-  systemChat(`Sala ${state.room} — compartilha o código com quem vai assistir.`);
+  systemChat(state.roomName
+    ? `${state.roomName} — compartilha o código ${state.room} com quem vai assistir.`
+    : `Sala ${state.room} — compartilha o código com quem vai assistir.`);
   renderPeople();
   renderStage();
+  renderPoll();
+  renderInviteFriends();
 }
 
 $('copy-code').addEventListener('click', async () => {
@@ -263,10 +279,19 @@ function renderPeople() {
   $('people-count').textContent = `(${state.peers.length})`;
   for (const peer of state.peers) {
     const li = document.createElement('li');
-    const avatar = document.createElement('span');
-    avatar.className = 'avatar';
-    avatar.style.background = peer.color;
-    avatar.textContent = (peer.name[0] || '?').toUpperCase();
+    let avatar;
+    if (peer.avatarStyle && peer.avatarSeed) {
+      avatar = document.createElement('img');
+      avatar.className = 'avatar-img small';
+      avatar.src = avatarUrl(peer.avatarStyle, peer.avatarSeed);
+      avatar.alt = '';
+      avatar.loading = 'lazy';
+    } else {
+      avatar = document.createElement('span');
+      avatar.className = 'avatar';
+      avatar.style.background = peer.color;
+      avatar.textContent = (peer.name[0] || '?').toUpperCase();
+    }
     const who = document.createElement('span');
     who.className = 'who';
     who.textContent = peer.id === state.selfId ? `${peer.name} (você)` : peer.name;
@@ -687,7 +712,7 @@ function stopStatsLoop() {
 }
 
 // ------------------------------------------------------------ chat e reações
-function addChat({ name, color, text }) {
+function addChat({ name, color, text, gif }) {
   const log = $('chat-log');
   const row = document.createElement('div');
   row.className = 'chat-msg';
@@ -695,7 +720,15 @@ function addChat({ name, color, text }) {
   from.className = 'from';
   from.style.color = color;
   from.textContent = name;
-  row.append(from, document.createTextNode(text));
+  row.append(from, document.createTextNode(text || ''));
+  if (gif) {
+    const img = document.createElement('img');
+    img.className = 'chat-gif';
+    img.src = gif;
+    img.alt = 'GIF';
+    img.loading = 'lazy';
+    row.appendChild(img);
+  }
   log.appendChild(row);
   log.scrollTop = log.scrollHeight;
 }
@@ -753,3 +786,167 @@ $('btn-mic').addEventListener('click', async () => {
     toast('Não consegui abrir o microfone. Confere a permissão do navegador.');
   }
 });
+
+// ------------------------------------------------------------ GIFs
+// Seleção curada de GIFs (CDN do Giphy) + link colado. Busca externa
+// exigiria chave de API; assim funciona sem segredo nenhum exposto.
+const CURATED_GIFS = [
+  'pUeXcg80cO8I8', 'ri3DONNgpGW4w', 'cEYFeDxXg2XqyOEksCY',
+  '9xW5R8fKtEVHy', 'Kmt9NT909X2iA', 'l0MYt5jPR6QX5pnqM',
+].map((id) => `https://media.giphy.com/media/${id}/giphy.gif`);
+
+function gifUrlFromInput(value) {
+  const raw = value.trim();
+  const direct = raw.match(/^https:\/\/media\d*\.giphy\.com\/media\/[\w-]+\/giphy\.gif/);
+  if (direct) return direct[0];
+  const page = raw.match(/giphy\.com\/(?:gifs|stickers)\/(?:[\w-]*-)?([\w]+)/);
+  if (page) return `https://media.giphy.com/media/${page[1]}/giphy.gif`;
+  if (/^https:\/\/(media\.tenor\.com|c\.tenor\.com)\/.+\.gif/.test(raw)) return raw;
+  return '';
+}
+
+{
+  const grid = $('gif-grid');
+  for (const url of CURATED_GIFS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'gif-option';
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = 'GIF';
+    img.loading = 'lazy';
+    button.appendChild(img);
+    button.addEventListener('click', () => {
+      send({ type: 'chat', text: '', gif: url });
+      $('gif-picker').hidden = true;
+    });
+    grid.appendChild(button);
+  }
+}
+$('btn-gif').addEventListener('click', () => {
+  $('gif-picker').hidden = !$('gif-picker').hidden;
+  $('poll-form').hidden = true;
+});
+$('gif-send-url').addEventListener('click', () => {
+  const url = gifUrlFromInput($('gif-url').value);
+  if (!url) return toast('Esse link de GIF não reconheci. Cola um link do Giphy ou Tenor.');
+  $('gif-url').value = '';
+  $('gif-picker').hidden = true;
+  send({ type: 'chat', text: '', gif: url });
+});
+
+// ------------------------------------------------------------ enquetes
+$('btn-poll').addEventListener('click', () => {
+  $('poll-form').hidden = !$('poll-form').hidden;
+  $('gif-picker').hidden = true;
+});
+$('poll-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const question = $('poll-question').value.trim();
+  const options = $('poll-options').value.split(',').map((o) => o.trim()).filter(Boolean);
+  if (!question || options.length < 2) return toast('Enquete precisa de pergunta e pelo menos duas opções.');
+  $('poll-form').hidden = true;
+  $('poll-question').value = '';
+  $('poll-options').value = '';
+  send({ type: 'poll-create', question, options: options.slice(0, 5) });
+});
+
+function renderPoll() {
+  const card = $('poll-card');
+  const poll = state.poll;
+  card.hidden = !poll;
+  if (!poll) return;
+  card.innerHTML = '';
+  const title = document.createElement('strong');
+  title.textContent = `📊 ${poll.question}`;
+  card.appendChild(title);
+  poll.options.forEach((option, index) => {
+    const count = poll.counts[index] || 0;
+    const pct = poll.total ? Math.round((count / poll.total) * 100) : 0;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'poll-option';
+    button.disabled = !poll.open;
+    button.setAttribute('aria-pressed', String(poll.myVote === index));
+    button.innerHTML = '<span class="poll-bar"></span><span class="poll-label"></span><span class="poll-pct"></span>';
+    button.querySelector('.poll-bar').style.width = `${pct}%`;
+    button.querySelector('.poll-label').textContent = option;
+    button.querySelector('.poll-pct').textContent = poll.total ? `${pct}% · ${count}` : '';
+    button.addEventListener('click', () => send({ type: 'poll-vote', option: index }));
+    card.appendChild(button);
+  });
+  const foot = document.createElement('div');
+  foot.className = 'poll-foot';
+  foot.textContent = poll.open ? `${poll.total} voto(s)` : 'Enquete encerrada';
+  if (poll.open && (poll.createdBy === state.selfId || isStreamer())) {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn btn-ghost btn-small';
+    close.textContent = 'Encerrar';
+    close.addEventListener('click', () => send({ type: 'poll-close' }));
+    foot.appendChild(close);
+  }
+  card.appendChild(foot);
+}
+
+// ------------------------------------------------------------ conta na sala
+// Convite de amigos e histórico: carregados sob demanda, fora do vídeo.
+let recordedStreamId = null;
+async function recordSessionOnce() {
+  const identity = loadProfile();
+  if (!identity.userId || !state.stream?.streamId) return;
+  if (recordedStreamId === state.stream.streamId) return;
+  recordedStreamId = state.stream.streamId;
+  try {
+    const { recordSession } = await import('./account.js');
+    await recordSession(identity.userId, {
+      stream_id: state.stream.streamId,
+      room_code: state.room,
+      room_name: state.roomName || '',
+      source: state.stream.source || '',
+      title: state.stream.title || '',
+      participants: state.peers
+        .filter((p) => p.id !== state.selfId)
+        .map((p) => p.name),
+    });
+  } catch { /* histórico nunca atrapalha a sala */ }
+}
+
+async function renderInviteFriends() {
+  const identity = loadProfile();
+  if (!identity.userId) return;
+  try {
+    const { listFriendships, sendInvite } = await import('./account.js');
+    const friendships = (await listFriendships(identity.userId))
+      .filter((f) => f.status === 'accepted');
+    if (!friendships.length) return;
+    $('invite-block').hidden = false;
+    const list = $('invite-friends');
+    list.innerHTML = '';
+    for (const item of friendships) {
+      const li = document.createElement('li');
+      li.className = 'simple-row';
+      const img = document.createElement('img');
+      img.className = 'avatar-img small';
+      img.src = avatarUrl(item.other.avatar_style, item.other.avatar_seed);
+      img.alt = '';
+      const label = document.createElement('span');
+      label.textContent = item.other.username;
+      const invite = document.createElement('button');
+      invite.className = 'btn btn-primary btn-small';
+      invite.textContent = 'Convidar';
+      invite.addEventListener('click', async () => {
+        invite.disabled = true;
+        try {
+          await sendInvite(identity.userId, item.other.id, state.room, state.roomName);
+          invite.textContent = 'Convidado ✓';
+        } catch {
+          invite.disabled = false;
+          toast('Não consegui enviar o convite agora.');
+        }
+      });
+      li.append(img, label, invite);
+      list.appendChild(li);
+    }
+  } catch { /* sem conta, sem bloco de convite */ }
+}

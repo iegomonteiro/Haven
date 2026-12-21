@@ -6,8 +6,9 @@
 //    mesmo que a interface seja adulterada.
 // 2. O servidor não toca no vídeo. A mídia vai direto entre os aparelhos
 //    (WebRTC); aqui só passam presença, chat, reações e sinalização.
-// 3. Salas vivem em memória e somem quando esvaziam. Contas e salas fixas
-//    persistentes são uma etapa futura, fora da v1.
+// 3. Salas temporárias vivem em memória. Salas fixas moram no Supabase
+//    (haven_rooms) e são reconhecidas aqui pela leitura pública do código,
+//    então sobrevivem a deploy/restart sem segredo no servidor.
 
 import express from 'express';
 import { WebSocketServer } from 'ws';
@@ -18,6 +19,9 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
+// Chave publishable: pública por design; a segurança vem do RLS.
+const SUPABASE_URL = 'https://wfndayncybtgfmcixtqg.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_iY6y_K20wqKWyQUx1HcVVg_gR5XtIeT';
 
 const app = express();
 app.disable('x-powered-by');
@@ -52,16 +56,16 @@ app.post('/api/rooms', (req, res) => {
   const room = createRoom();
   res.status(201).json({ room: room.code });
 });
-app.get('/api/rooms/:code', (req, res) => {
+app.get('/api/rooms/:code', async (req, res) => {
   const code = String(req.params.code ?? '').trim().toUpperCase();
-  const room = rooms.get(code);
+  const room = rooms.get(code) || await fixedRoom(code);
   if (!room) {
     return res.status(404).json({
       exists: false,
       message: 'Sala não encontrada. Confere o código — ela pode já ter sido encerrada.',
     });
   }
-  return res.json({ exists: true, room: room.code });
+  return res.json({ exists: true, room: room.code, name: room.name || '', fixed: Boolean(room.fixed) });
 });
 
 app.use(express.static(publicDir, {
@@ -83,13 +87,37 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 const rooms = new Map(); // código -> { code, peers: Map<id, peer>, streamerId, stream, state }
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem letras/dígitos confusos
 
-function createRoom() {
+function createRoom(code = newRoomCode(), { fixed = false, name = '' } = {}) {
   const room = {
-    code: newRoomCode(), peers: new Map(), streamerId: null,
+    code, peers: new Map(), streamerId: null,
     stream: null, state: null, emptySince: Date.now(),
+    fixed, name, poll: null,
   };
   rooms.set(room.code, room);
   return room;
+}
+
+// Sala fixa guardada no banco: consulta leve com cache curto, só na
+// entrada (nada disso roda durante a transmissão).
+const fixedCache = new Map(); // código -> { at, room|null }
+async function fixedRoom(code) {
+  if (!/^[A-Z0-9]{4,12}$/.test(code)) return null;
+  const cached = fixedCache.get(code);
+  if (cached && Date.now() - cached.at < 60_000) return cached.room;
+  let found = null;
+  try {
+    const url = `${SUPABASE_URL}/rest/v1/haven_rooms?code=eq.${encodeURIComponent(code)}&select=code,name`;
+    const res = await fetch(url, {
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}` },
+      signal: AbortSignal.timeout(1500),
+    });
+    if (res.ok) {
+      const rows = await res.json();
+      if (rows?.[0]) found = { code: rows[0].code, name: rows[0].name || '', fixed: true };
+    }
+  } catch { /* sem banco, sala fixa só não é reconhecida agora */ }
+  fixedCache.set(code, { at: Date.now(), room: found });
+  return found;
 }
 
 function newRoomCode() {
@@ -104,7 +132,45 @@ const cleanText = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim(
 const cleanColor = (value) => (/^#[0-9a-f]{6}$/i.test(value ?? '') ? value : '#f5a623');
 
 function publicPeer(peer) {
-  return { id: peer.id, name: peer.name, color: peer.color, micOn: peer.micOn };
+  return {
+    id: peer.id, name: peer.name, color: peer.color, micOn: peer.micOn,
+    avatarStyle: peer.avatarStyle || '', avatarSeed: peer.avatarSeed || '',
+    userId: peer.userId || '',
+  };
+}
+
+const AVATAR_STYLES = new Set([
+  'notionists','notionists-neutral','micah','personas','lorelei','lorelei-neutral','dylan','miniavs',
+  'adventurer','adventurer-neutral','avataaars','avataaars-neutral','open-peeps','croodles','croodles-neutral','big-smile','big-ears','big-ears-neutral',
+  'bottts','bottts-neutral','fun-emoji','pixel-art','pixel-art-neutral','thumbs',
+  'shapes','rings','glass','identicon','initials',
+]);
+const cleanAvatarStyle = (v) => (AVATAR_STYLES.has(v) ? v : '');
+const cleanSeed = (v) => (/^[A-Za-z0-9_-]{1,64}$/.test(v ?? '') ? v : '');
+const cleanUuid = (v) => (/^[0-9a-f-]{36}$/i.test(v ?? '') ? v : '');
+
+// GIF só de CDN conhecida, https e .gif: nada de URL arbitrária no chat.
+function cleanGifUrl(value) {
+  try {
+    const url = new URL(String(value ?? ''));
+    const hostOk = /^(media\d*\.giphy\.com|media\.tenor\.com|c\.tenor\.com)$/.test(url.hostname);
+    if (url.protocol === 'https:' && hostOk && url.pathname.endsWith('.gif')) return url.href;
+  } catch { /* inválida */ }
+  return '';
+}
+
+function pollView(room, peerId) {
+  if (!room.poll) return null;
+  const counts = room.poll.options.map(() => 0);
+  for (const vote of room.poll.votes.values()) counts[vote] += 1;
+  return {
+    id: room.poll.id, question: room.poll.question, options: room.poll.options,
+    counts, total: room.poll.votes.size, open: room.poll.open,
+    createdBy: room.poll.createdBy, myVote: room.poll.votes.get(peerId) ?? null,
+  };
+}
+function broadcastPoll(room) {
+  for (const peer of room.peers.values()) send(peer, { type: 'poll', poll: pollView(room, peer.id) });
 }
 
 function send(peer, msg) {
@@ -143,7 +209,7 @@ wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
 
-  ws.on('message', (raw) => {
+  ws.on('message', async (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
     if (!msg || typeof msg.type !== 'string') return;
@@ -153,12 +219,22 @@ wss.on('connection', (ws) => {
       if (peer.room) return;
       peer.name = cleanText(msg.name, 24) || 'Convidado';
       peer.color = cleanColor(msg.color);
+      peer.avatarStyle = cleanAvatarStyle(msg.avatarStyle);
+      peer.avatarSeed = cleanSeed(msg.avatarSeed);
+      peer.userId = cleanUuid(msg.userId);
 
       let room;
       if (msg.type === 'create') {
         room = createRoom();
       } else {
-        room = rooms.get(cleanText(msg.room, 12).toUpperCase());
+        const code = cleanText(msg.room, 12).toUpperCase();
+        room = rooms.get(code);
+        if (!room) {
+          // Sala fixa sobrevive a restart: reconhece pelo banco e
+          // recria a sala em memória com o mesmo código e nome.
+          const fixed = await fixedRoom(code);
+          if (fixed) room = createRoom(fixed.code, { fixed: true, name: fixed.name });
+        }
         if (!room) return send(peer, { type: 'error', code: 'room-not-found', message: 'Sala não encontrada. Confere o código.' });
       }
 
@@ -173,6 +249,9 @@ wss.on('connection', (ws) => {
         streamerId: room.streamerId,
         stream: room.stream,
         state: room.state,
+        roomName: room.name || '',
+        fixed: Boolean(room.fixed),
+        poll: pollView(room, peer.id),
       });
       broadcast(room, presence(room), peer.id);
       return;
@@ -186,7 +265,45 @@ wss.on('connection', (ws) => {
       case 'chat': {
         if (!allowed(peer, 'chat', 20, 10_000)) return;
         const text = cleanText(msg.text, 500);
-        if (text) broadcast(room, { type: 'chat', from: peer.id, name: peer.name, color: peer.color, text, at: Date.now() });
+        const gif = cleanGifUrl(msg.gif);
+        if (text || gif) {
+          broadcast(room, {
+            type: 'chat', from: peer.id, name: peer.name, color: peer.color,
+            text, gif, at: Date.now(),
+          });
+        }
+        break;
+      }
+
+      // Enquete da sala: qualquer pessoa cria e vota; resultado ao vivo.
+      // Não mexe na transmissão — quem controla o filme continua sendo
+      // só quem transmite.
+      case 'poll-create': {
+        if (!allowed(peer, 'poll', 5, 60_000)) return;
+        const question = cleanText(msg.question, 120);
+        const options = (Array.isArray(msg.options) ? msg.options : [])
+          .map((o) => cleanText(o, 60)).filter(Boolean).slice(0, 5);
+        if (!question || options.length < 2) return;
+        room.poll = {
+          id: randomBytes(6).toString('hex'), question, options,
+          votes: new Map(), open: true, createdBy: peer.id,
+        };
+        broadcastPoll(room);
+        break;
+      }
+      case 'poll-vote': {
+        if (!room.poll?.open) return;
+        const option = Number(msg.option);
+        if (!Number.isInteger(option) || option < 0 || option >= room.poll.options.length) return;
+        room.poll.votes.set(peer.id, option);
+        broadcastPoll(room);
+        break;
+      }
+      case 'poll-close': {
+        if (!room.poll) return;
+        if (room.poll.createdBy !== peer.id && !isStreamer) return;
+        room.poll.open = false;
+        broadcastPoll(room);
         break;
       }
 
@@ -307,7 +424,8 @@ const heartbeat = setInterval(() => {
 }, 30_000);
 wss.on('close', () => clearInterval(heartbeat));
 
-// Limpa salas vazias esquecidas (criadas e nunca ocupadas, ou esvaziadas).
+// Limpa salas vazias esquecidas da memória. Sala fixa continua no banco
+// e é reconhecida de novo na próxima entrada, mesmo após restart.
 const roomCleanup = setInterval(() => {
   const cutoff = Date.now() - 5 * 60_000;
   for (const [code, room] of rooms) {

@@ -143,10 +143,30 @@
           <ul id="people" class="people"></ul>
         </section>
 
+        <section id="invite-block" class="side-block" hidden>
+          <h2>Convidar amigos</h2>
+          <ul id="invite-friends" class="simple-list"></ul>
+        </section>
+
         <section class="side-block side-chat">
           <h2>Conversa</h2>
+          <div id="poll-card" class="poll-card" hidden></div>
           <div id="chat-log" class="chat-log" aria-live="polite"></div>
+          <div id="gif-picker" class="gif-picker" hidden>
+            <div id="gif-grid" class="gif-grid"></div>
+            <div class="join-row">
+              <input id="gif-url" type="url" placeholder="Ou cola o link de um GIF">
+              <button id="gif-send-url" type="button" class="btn btn-ghost btn-small">Enviar GIF</button>
+            </div>
+          </div>
+          <form id="poll-form" class="poll-form" hidden>
+            <input id="poll-question" type="text" maxlength="120" placeholder="Pergunta da enquete">
+            <input id="poll-options" type="text" maxlength="200" placeholder="Opções separadas por vírgula">
+            <button class="btn btn-primary btn-small" type="submit">Criar enquete</button>
+          </form>
           <form id="chat-form" class="chat-form">
+            <button id="btn-gif" class="btn btn-ghost btn-small" type="button" title="Enviar GIF">GIF</button>
+            <button id="btn-poll" class="btn btn-ghost btn-small" type="button" title="Criar enquete">Enquete</button>
             <input id="chat-input" type="text" maxlength="500" placeholder="Escreve aí…" autocomplete="off">
             <button class="btn btn-primary btn-small" type="submit">Enviar</button>
           </form>

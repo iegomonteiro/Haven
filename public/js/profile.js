@@ -8,12 +8,18 @@ export function loadProfile() {
   return {
     name: (localStorage.getItem('haven.name') || '').trim().slice(0, 24),
     color: localStorage.getItem('haven.color') || COLORS[0],
+    avatarStyle: localStorage.getItem('haven.avatarStyle') || '',
+    avatarSeed: localStorage.getItem('haven.avatarSeed') || '',
+    userId: localStorage.getItem('haven.userId') || '',
   };
 }
 
-export function saveProfile({ name, color }) {
+export function saveProfile({ name, color, avatarStyle, avatarSeed, userId }) {
   if (name) localStorage.setItem('haven.name', name);
   if (color) localStorage.setItem('haven.color', color);
+  if (avatarStyle !== undefined) localStorage.setItem('haven.avatarStyle', avatarStyle);
+  if (avatarSeed !== undefined) localStorage.setItem('haven.avatarSeed', avatarSeed);
+  if (userId !== undefined) localStorage.setItem('haven.userId', userId);
 }
 
 // Liga o formulário de perfil (nome + cor + prévia do avatar) presente
@@ -62,7 +68,12 @@ export function initProfileForm() {
     identity() {
       const name = nameInput.value.trim().slice(0, 24);
       saveProfile({ name, color: chosenColor });
-      return { name, color: chosenColor };
+      const saved = loadProfile();
+      return {
+        name, color: chosenColor,
+        avatarStyle: saved.avatarStyle, avatarSeed: saved.avatarSeed,
+        userId: saved.userId,
+      };
     },
     focusName() { nameInput.focus(); },
   };

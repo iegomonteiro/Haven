@@ -469,3 +469,120 @@ body[data-page="room"] .room-layout { flex: 1; width: 100%; }
   /* Na sala pelo celular o palco vem primeiro, sem rolar para achar. */
   body[data-page="room"] .room-layout { align-content: start; }
 }
+
+/* ---------------- conta, amigos, salas fixas, histórico ---------------- */
+.section-title { margin: 0; font-size: 1.05rem; }
+.section-note { margin: 0; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+.muted { color: var(--muted); }
+.row-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.row-actions .btn { flex: 1; }
+.account-head { display: flex; align-items: center; gap: 12px; }
+.account-head > div { flex: 1; min-width: 0; }
+.account-head p { margin: 2px 0 0; }
+.code-copy {
+  background: none; border: none; padding: 0;
+  color: var(--amber); font: inherit; font-weight: 700; letter-spacing: 0.08em;
+}
+.avatar-img {
+  width: 48px; height: 48px; border-radius: 50%;
+  object-fit: contain; background: var(--bg-soft);
+  border: 1px solid var(--card-border); flex: none;
+}
+.avatar-img.small { width: 36px; height: 36px; }
+.simple-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.simple-row {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg-soft); border: 1px solid var(--card-border);
+  border-radius: 14px; padding: 10px 12px;
+}
+.simple-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* Grade de avatar: células fixas, imagem inteira dentro, sem sobrepor. */
+.avatar-picker summary { cursor: pointer; color: var(--muted); font-weight: 600; padding: 4px 0; }
+.avatar-categories { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.chip {
+  border: 1px solid var(--card-border); background: var(--bg);
+  color: var(--muted); border-radius: 999px; padding: 7px 12px; font-size: 0.85rem;
+}
+.chip[aria-selected="true"] {
+  border-color: var(--amber); color: var(--text);
+  background: rgba(245, 166, 35, 0.12); font-weight: 700;
+}
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 56px);
+  gap: 10px;
+  justify-content: start;
+  margin-bottom: 12px;
+}
+.avatar-option {
+  width: 56px; height: 56px; padding: 4px;
+  border-radius: 16px; border: 1px solid var(--card-border);
+  background: var(--bg-soft);
+  display: grid; place-items: center;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.avatar-option:hover { transform: translateY(-2px); }
+.avatar-option[aria-pressed="true"] { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
+.avatar-option img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+/* ---------------- GIF e enquete na sala ---------------- */
+.chat-gif {
+  display: block; max-width: 220px; width: 100%;
+  border-radius: 12px; margin-top: 6px;
+}
+.gif-picker, .poll-form {
+  display: flex; flex-direction: column; gap: 10px;
+  background: var(--bg-soft); border: 1px solid var(--card-border);
+  border-radius: 14px; padding: 12px;
+}
+.gif-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.gif-option {
+  padding: 0; border: 1px solid var(--card-border);
+  border-radius: 12px; overflow: hidden; background: var(--bg);
+  aspect-ratio: 4 / 3;
+}
+.gif-option img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poll-card {
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--bg-soft); border: 1px solid var(--card-border);
+  border-radius: 14px; padding: 12px;
+}
+.poll-option {
+  position: relative; overflow: hidden; text-align: left;
+  border: 1px solid var(--card-border); background: var(--bg);
+  color: var(--text); border-radius: 12px; padding: 10px 12px;
+  display: flex; gap: 8px; align-items: center;
+}
+.poll-option[aria-pressed="true"] { border-color: var(--amber); font-weight: 700; }
+.poll-bar {
+  position: absolute; inset: 0 auto 0 0;
+  background: rgba(245, 166, 35, 0.18);
+  transition: width 0.35s ease;
+}
+.poll-label { position: relative; flex: 1; }
+.poll-pct { position: relative; color: var(--muted); font-size: 0.85rem; }
+.poll-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  color: var(--muted); font-size: 0.85rem;
+}
+
+/* Animações leves: entrada suave dos cartões, nada sobre o vídeo. */
+@keyframes haven-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+body[data-page="home"] .card { animation: haven-rise 0.35s ease both; }
+body[data-page="home"] .card:nth-of-type(2) { animation-delay: 0.05s; }
+body[data-page="home"] .card:nth-of-type(3) { animation-delay: 0.1s; }
+@media (prefers-reduced-motion: reduce) {
+  body[data-page="home"] .card { animation: none; }
+  .avatar-option, .poll-bar { transition: none; }
+}
+
+@media (max-width: 860px) {
+  .avatar-grid { grid-template-columns: repeat(auto-fill, 52px); }
+  .avatar-option { width: 52px; height: 52px; }
+  .chat-form { flex-wrap: wrap; }
+  .chat-form #chat-input { flex: 1 1 140px; }
+}

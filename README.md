@@ -50,12 +50,36 @@ A porta vem de `PORT`.
   navegador, iPhones assistindo. Cada espectador é uma codificação a
   mais no aparelho que transmite (malha WebRTC) — salas pequenas são
   o alvo. Um servidor de mídia (SFU) é o caminho se a turma crescer.
-- Salas vivem **em memória**: reinício/deploy apaga as salas abertas.
-  Contas, login e salas fixas persistentes ficam para uma próxima etapa.
+- Salas temporárias vivem **em memória**: reinício/deploy apaga as
+  salas abertas. Salas fixas moram no banco e sobrevivem.
 - Sem TURN por enquanto: só STUN. Em redes difíceis a conexão direta
   pode falhar; TURN é o próximo passo de infraestrutura.
 - Streaming com DRM pode entregar a guia preta ao capturar — limitação
   do navegador, sem contorno.
+
+## Contas e o pacote que não pesa na transmissão
+
+Tudo isto roda fora do caminho do vídeo (nada de efeito sobre o filme,
+polling agressivo ou animação pesada):
+
+- **Conta e perfil com avatar** (Supabase, mesmo projeto do LOGE,
+  tabelas `haven_*` com RLS em `setup-supabase.sql`; só a chave
+  publishable no código). Avatar DiceBear com muitas opções em
+  categorias; visitante sem conta continua entrando rápido. Conta
+  nova confirma o e-mail pelo link (confirmação ligada no projeto);
+  quem já tem conta nesse projeto entra com o mesmo e-mail/senha.
+- **Salas fixas persistentes** vinculadas à conta: o código é sempre
+  o mesmo e o servidor reconhece a sala pelo banco após restart
+  (leitura pública de código/nome, sem segredo no servidor).
+- **Amigos e convites**: código de amigo, pedidos, convite para a
+  sala que aparece na home de quem recebe (checagem leve só na home).
+- **Histórico de sessões**: sala, título/fonte, participantes e data,
+  registrado uma vez por transmissão e usuário.
+- **GIFs no chat**: seleção curada (CDN do Giphy) + link colado do
+  Giphy/Tenor — busca externa exigiria chave de API. O servidor só
+  aceita GIF de CDN conhecida.
+- **Enquetes na sala**: criar, votar e ver resultado ao vivo; quem
+  criou (ou quem transmite) encerra. Não mexe no controle do filme.
 
 ## Estrutura
 
@@ -69,6 +93,8 @@ public/js/profile.js   perfil salvo no aparelho (home e sala)
 public/js/app.js       interface e fluxo da sala
 public/js/rtc.js       malha WebRTC, H.264, estatísticas de envio
 public/js/quality.js   calibração e trava de qualidade
+public/js/account.js   conta, avatar, salas fixas, amigos, convites, histórico
+setup-supabase.sql     tabelas haven_* com RLS (idempotente)
 test/                  testes da trava e do servidor
 ```
 
