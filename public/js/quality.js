@@ -18,9 +18,16 @@
 // - Travado, só desce em colapso grave e sustentado (ex.: entrou outro
 //   espectador, que é outra codificação no notebook fraco) e retrava
 //   no novo ponto. Cena parada nunca destrava nem desce.
-// - Piso prático da calibração automática: 720p24. O 540p24 é
-//   emergência de verdade — só entra com colapso comprovado e
-//   sustentado já no 720p, nunca por leitura enganosa.
+// - Piso prático da calibração automática: 720p24. Abaixo dele há um
+//   degrau intermediário (640p24) e o 540p24. Colapso de movimento
+//   comprovado desce até lá rápido: fps estável vale mais que
+//   resolução (21/12/2026: 720p travado caindo para 12/6 fps em cena
+//   movimentada com 2 espectadores — imagem menor e fluida ganha).
+// - Cena parada de verdade entrega quase nada (0–3 fps). Fps entre
+//   4 e ~15 sustentado NÃO é cena parada: é a captura/codificação
+//   sufocada pelo movimento, mesmo quando o navegador não reporta
+//   limitação (quem satura é a captura da guia, não o codificador,
+//   e a fonte passa a entregar só os quadros que sobram).
 //
 // Cada degrau tem bitrate folgado: o custo de CPU está na resolução e
 // no fps codificados, não no bitrate. Degrau intermediário com bitrate
@@ -31,6 +38,7 @@ export const STEPS = [
   { label: '1080p24', width: 1920, height: 1080, fps: 24, bitrate: 7_000_000, scale: 1 },
   { label: '864p24', width: 1536, height: 864, fps: 24, bitrate: 5_500_000, scale: 1.25 },
   { label: '720p24', width: 1280, height: 720, fps: 24, bitrate: 4_500_000, scale: 1.5 },
+  { label: '640p24', width: 1138, height: 640, fps: 24, bitrate: 3_200_000, scale: 1.69 },
   { label: '540p24', width: 960, height: 540, fps: 24, bitrate: 2_500_000, scale: 2 },
 ];
 
@@ -45,8 +53,9 @@ export class QualityLock {
     this.reset();
   }
 
-  reset() {
-    this.stepIndex = 0;
+  reset(startIndex = 0) {
+    this.stepIndex = Math.min(Math.max(startIndex, 0), STEPS.length - 1);
+    this.viewers = 1;
     this.locked = false;
     this.manual = false;
     this.stableCount = 0;
@@ -76,6 +85,26 @@ export class QualityLock {
     this.collapseCount = 0;
     this.stressCount = 0;
     this.grace = 1;
+  }
+
+  /**
+   * Quantos espectadores: na malha cada um é uma codificação a mais
+   * no notebook fraco. Com 2+ assistindo, o teto automático cai para
+   * 720p24 — codificar 1080p duas vezes é o que derruba o fps em
+   * cena de movimento. Retorna true se precisou descer na hora.
+   */
+  setViewers(count) {
+    this.viewers = Math.max(1, count || 1);
+    if (this.manual || this.viewers < 2) return false;
+    const cap = AUTO_FLOOR; // 720p24
+    if (this.stepIndex >= cap) return false;
+    this.stepIndex = cap;
+    this.locked = false;
+    this.stableCount = 0;
+    this.collapseCount = 0;
+    this.stressCount = 0;
+    this.grace = 1;
+    return true;
   }
 
   #drop(emergency = false) {
@@ -133,14 +162,25 @@ export class QualityLock {
     const limited = limitation === 'cpu' || limitation === 'bandwidth';
     const encodeHeavy = encodeMs !== null && fps >= 3 && encodeMs > (1000 / target) * 1.15;
     const encoderBehind = sourceFps !== null && sourceFps >= target * 0.75 && ratio < 0.75;
-    const stressed = !hasSignals || limited || encodeHeavy || encoderBehind;
+    // Quadros descartados / tempo em limitação de CPU no último
+    // segundo: prova direta de sufoco, mesmo sem o reason acender.
+    const discarding = (signals?.discarded ?? 0) > 0 || (signals?.cpuMs ?? 0) > 200;
+    // Colapso de movimento: fps intermediário sustentado. Cena parada
+    // entrega 0–3 fps; 6–12 fps com o filme andando é a captura da
+    // guia saturada (a fonte só entrega o que sobra, então sourceFps
+    // cai junto e o reason fica 'none'). Sem isto a trava ficava
+    // presa em 720p a 6 fps achando que era cena estática.
+    const motionCollapse = fps >= 4 && ratio < 0.65;
+    const stressed = !hasSignals || limited || encodeHeavy || encoderBehind
+      || discarding || motionCollapse;
 
     // Fonte pausada/estática: o codificador pula quadro porque não há
     // quadro novo, não porque não aguenta. Não desce, não trava, não
     // destrava — só espera a cena voltar a andar.
     const sourceLow = sourceFps !== null && sourceFps < target * 0.6;
     const encoderKeepingUp = sourceFps === null || fps >= sourceFps * 0.75;
-    if (signals?.paused || (hasSignals && sourceLow && encoderKeepingUp && !stressed)) {
+    const reallyStill = fps < 4;
+    if (signals?.paused || (hasSignals && reallyStill && sourceLow && encoderKeepingUp && !stressed)) {
       this.collapseCount = 0;
       this.nearCount = 0;
       this.stressCount = 0;
@@ -156,10 +196,12 @@ export class QualityLock {
         return 'locked';
       }
       if (ratio < 0.4) this.collapseCount += 2;
-      else if (ratio < 0.6) this.collapseCount += 1;
+      else if (ratio < 0.65) this.collapseCount += 1;
       else this.collapseCount = 0;
-      // No piso prático (720p), cair para 540p exige o dobro de prova.
-      const needed = this.stepIndex >= AUTO_FLOOR ? 8 : 4;
+      // Prova curta e suficiente: ~2 s abaixo de 40% do alvo ou ~3 s
+      // abaixo de 65%. Esperar 8 leituras a 6 fps é meio minuto de
+      // filme travando antes de a trava reagir.
+      const needed = 4;
       if (this.collapseCount >= needed) return this.#drop(this.stepIndex >= AUTO_FLOOR);
       return 'locked';
     }
@@ -182,7 +224,7 @@ export class QualityLock {
       return 'stable';
     }
 
-    if (!stressed && ratio < 0.6 && sourceFps === null) {
+    if (!stressed && ratio < 0.6 && fps < 4 && sourceFps === null) {
       // Fps muito baixo, sem limitação e sem medida da fonte: o mais
       // provável é cena parada. Não desce nem trava — espera andar.
       return 'waiting';
@@ -209,7 +251,7 @@ export class QualityLock {
       // prático, só colapso sustentado por vários segundos abre o 540p.
       if (this.stepIndex >= AUTO_FLOOR) {
         this.collapseCount += ratio < 0.4 ? 2 : 1;
-        if (this.collapseCount >= 8) return this.#drop(true);
+        if (this.collapseCount >= 4) return this.#drop(true);
         return 'waiting';
       }
       this.stressCount += 1;

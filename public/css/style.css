@@ -31,6 +31,7 @@
    cada papel só vê os próprios controles, mesmo se algo escapar no JS. */
 #room[data-role="espectador"] #source-actions,
 #room[data-role="espectador"] #quality-panel,
+#room[data-role="espectador"] #audio-panel,
 #room[data-role="espectador"] #btn-playpause,
 #room[data-role="espectador"] #btn-stop,
 #room[data-role="espectador"] #seek-wrap,
@@ -38,6 +39,7 @@
 #room[data-role="transmitindo"] #viewer-note,
 #room[data-role="livre"] #controls,
 #room[data-role="livre"] #quality-panel,
+#room[data-role="livre"] #audio-panel,
 #room[data-role="livre"] #quality-info { display: none !important; }
 
 html, body { margin: 0; padding: 0; }
@@ -283,6 +285,7 @@ input[type="text"]:focus { border-color: var(--amber); }
 /* qualidade discreta fora do palco; em tela cheia não aparece */
 .quality-info { color: var(--muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
 .quality-panel { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.9rem; }
+.audio-note { color: var(--muted); font-size: 0.82rem; max-width: 46ch; }
 .quality-panel select {
   background: var(--card); color: var(--text);
   border: 1px solid var(--card-border); border-radius: 10px;

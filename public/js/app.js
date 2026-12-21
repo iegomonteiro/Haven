@@ -10,6 +10,7 @@ import { RtcMesh } from './rtc.js';
 import { MicController } from './mic.js';
 import { FILM_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS, tuneFilmAudioTrack, tuneVoiceAudioTrack } from './audio.js';
 import { QualityLock, STEPS } from './quality.js';
+import { preferredTrackIndex, selectTrack, selectorState, trackLabel, SELECTOR_NOTES } from './audiotracks.js';
 import { initProfileForm, loadProfile } from './profile.js';
 import { avatarUrl } from './account.js';
 
@@ -243,6 +244,13 @@ function handleMessage(msg) {
       }
       renderPeople();
       renderStage();
+      // Entrou mais um espectador = mais uma codificação no
+      // notebook: o teto automático desce antes de o fps cair.
+      if (isStreamer()
+        && state.quality.setViewers(Math.max(1, state.peers.length - 1))) {
+        mesh.applyStep(state.quality.step);
+        renderQualityInfo();
+      }
       break;
     }
 
@@ -393,6 +401,7 @@ function renderStage() {
     $('quality-info').hidden = true;
     $('stream-info').textContent = '';
     $('quality-panel').hidden = true;
+    $('audio-panel').hidden = true;
     return;
   }
 
@@ -408,6 +417,7 @@ function renderStage() {
   $('seek-wrap').hidden = !(mine && state.localSource !== 'screen');
   $('viewer-note').hidden = mine;
   $('quality-panel').hidden = !mine;
+  $('audio-panel').hidden = !(mine && state.localSource !== 'screen');
   renderPlayback();
   showControls();
 }
@@ -446,6 +456,11 @@ async function startStreaming(source, stream, title) {
   // Som do filme sem processamento de voz (ver audio.js): trilha,
   // efeitos e fundo inteiros, não só as vozes.
   for (const track of stream.getAudioTracks()) tuneFilmAudioTrack(track);
+  // Filme é movimento: o codificador prioriza fluidez, não nitidez
+  // de quadro parado (o contrário é 'detail', para texto/tela).
+  for (const track of stream.getVideoTracks()) {
+    try { track.contentHint = 'motion'; } catch { /* navegador antigo */ }
+  }
   state.localStream = stream;
   state.localSource = source;
   mesh.setLocalStream(stream);
@@ -456,7 +471,13 @@ async function startStreaming(source, stream, title) {
     track.addEventListener('ended', () => { if (isStreamer()) stopStreaming(); });
   }
 
-  state.quality.reset();
+  // Guia de streaming já nasce decodificando no notebook fraco:
+  // calibrar a partir de 864p24 evita o sufoco inicial de 1080p.
+  // Arquivo local é leve (decodificação por hardware, sem captura
+  // de guia) e pode mirar 1080p24. Com 2+ espectadores o teto
+  // automático é 720p24 (cada um é uma codificação a mais).
+  state.quality.reset(source === 'screen' ? 2 : 1);
+  state.quality.setViewers(Math.max(1, state.peers.length - 1));
   state.lastSample = null;
   await mesh.applyStep(state.quality.step);
   startStatsLoop();
@@ -476,6 +497,7 @@ function stopStreaming() {
   video.srcObject = null;
   state.streamerId = null;
   state.stream = null;
+  $('audio-panel').hidden = true;
   renderPeople();
   renderStage();
 }
@@ -484,12 +506,14 @@ $('btn-stop').addEventListener('click', stopStreaming);
 
 $('share-screen').addEventListener('click', async () => {
   try {
-    // Pede a guia do navegador: menos área para o notebook fraco
-    // capturar e codificar do que a tela toda.
+    // Pede a guia do navegador, já em tamanho de filme: capturar
+    // 1080p30 para depois reduzir é trabalho jogado fora no
+    // notebook fraco — e janela menor também faz o streaming
+    // entregar uma rendition mais leve para decodificar.
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: {
-        width: { ideal: 1920 }, height: { ideal: 1080 },
-        frameRate: { ideal: 30, max: 30 },
+        width: { ideal: 1280, max: 1600 }, height: { ideal: 720, max: 900 },
+        frameRate: { ideal: 24, max: 30 },
         displaySurface: 'browser',
       },
       audio: FILM_AUDIO_CONSTRAINTS,
@@ -501,6 +525,45 @@ $('share-screen').addEventListener('click', async () => {
   } catch {
     toast('Não consegui capturar a guia. Se o streaming tiver proteção, o navegador pode entregar a guia preta.');
   }
+});
+
+// Seletor de faixa de áudio do arquivo: PT-BR pré-selecionado e em
+// destaque quando o navegador expõe as faixas; trocar muda só a
+// faixa enabled do elemento, sem derrubar transmissão nem sala.
+// Sem faixas expostas (Brave/MKV) ou sem áudio tocável (AC3/DTS),
+// aviso honesto em vez de seletor fingido.
+function setupAudioTrackSelector(capturedAudioTracks) {
+  const tracks = video.audioTracks ? [...video.audioTracks] : [];
+  const mode = selectorState(tracks, capturedAudioTracks);
+  const select = $('audio-track-select');
+  const label = $('audio-track-label');
+  const note = $('audio-note');
+  select.innerHTML = '';
+  if (mode === 'tracks' || mode === 'single') {
+    const chosen = selectTrack(tracks, preferredTrackIndex(tracks));
+    tracks.forEach((track, index) => {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = trackLabel(track, index);
+      select.appendChild(option);
+    });
+    select.value = String(chosen);
+    select.disabled = mode === 'single';
+    label.hidden = false;
+    note.textContent = mode === 'single' ? SELECTOR_NOTES.single : '';
+  } else {
+    label.hidden = true;
+    note.textContent = SELECTOR_NOTES[mode];
+  }
+  $('audio-panel').hidden = false;
+  return mode;
+}
+
+$('audio-track-select').addEventListener('change', () => {
+  if (!isStreamer() || state.localSource === 'screen') return;
+  const tracks = video.audioTracks ? [...video.audioTracks] : [];
+  selectTrack(tracks, Number($('audio-track-select').value));
+  toast('Faixa de áudio trocada — quem assiste já ouve a nova.');
 });
 
 $('share-file').addEventListener('click', () => $('file-input').click());
@@ -515,11 +578,22 @@ $('file-input').addEventListener('change', async (event) => {
     video.src = state.objectUrl;
     video.muted = false;
     await video.play();
-    const stream = video.captureStream ? video.captureStream() : video.mozCaptureStream();
+    // Legenda embutida em português, se houver, ligada na prévia.
+    for (const track of video.textTracks ?? []) {
+      track.mode = /^pt/i.test(track.language || '') ? 'showing' : 'disabled';
+    }
+    // PT-BR pré-selecionado antes de capturar, quando exposto.
+    setupAudioTrackSelector(1);
+    // captureStream(24): sem o teto, captura na taxa da tela (60)
+    // e o codificador descarta quadro à toa no notebook fraco.
+    const stream = video.captureStream ? video.captureStream(24) : video.mozCaptureStream(24);
     await startStreaming('file', stream, file.name);
     broadcastState('play');
+    // Estado final honesto: sem áudio capturado, o painel avisa.
+    setupAudioTrackSelector(stream.getAudioTracks().length);
   } catch {
-    toast('Não consegui tocar esse arquivo aqui. Tenta um MP4 comum.');
+    $('audio-panel').hidden = true;
+    toast('Não consegui tocar esse arquivo aqui. Tenta um MP4 comum (H.264 + AAC).');
   }
 });
 
@@ -532,9 +606,11 @@ $('share-link').addEventListener('click', async () => {
     video.crossOrigin = 'anonymous';
     video.muted = false;
     await video.play();
-    const stream = video.captureStream ? video.captureStream() : video.mozCaptureStream();
+    setupAudioTrackSelector(1);
+    const stream = video.captureStream ? video.captureStream(24) : video.mozCaptureStream(24);
     await startStreaming('link', stream, 'Vídeo do link');
     broadcastState('play');
+    setupAudioTrackSelector(stream.getAudioTracks().length);
   } catch {
     toast('Esse link não tocou aqui — alguns sites bloqueiam a captura do vídeo.');
   }
@@ -777,7 +853,8 @@ qualitySelect.addEventListener('change', async () => {
 
 $('quality-recalibrate').addEventListener('click', async () => {
   if (!isStreamer()) return;
-  state.quality.reset();
+  state.quality.reset(state.localSource === 'screen' ? 2 : 1);
+  state.quality.setViewers(Math.max(1, state.peers.length - 1));
   qualitySelect.value = 'auto';
   await mesh.applyStep(state.quality.step);
   renderQualityInfo();
@@ -846,8 +923,8 @@ function startStatsLoop() {
     // o filme em 540p com ele pausado).
     const still = !paused
       && reading.limitation === 'none'
-      && reading.fps < 5
-      && (reading.sourceFps === null || reading.sourceFps < 5);
+      && reading.fps < 4
+      && (reading.sourceFps === null || reading.sourceFps < 4);
     state.lastStats = { ...reading, paused, static: still };
 
     const before = state.quality.stepIndex;
@@ -855,6 +932,8 @@ function startStatsLoop() {
       limitation: reading.limitation,
       sourceFps: reading.sourceFps,
       encodeMs: reading.encodeMs,
+      discarded: reading.discarded,
+      cpuMs: reading.cpuMs,
       paused,
     });
     if (result === 'dropped' && state.quality.stepIndex !== before) {

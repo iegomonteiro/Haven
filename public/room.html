@@ -95,7 +95,7 @@
               <button id="share-screen" class="btn btn-primary">Transmitir guia ou tela</button>
               <button id="share-file" class="btn btn-ghost">Transmitir um arquivo</button>
               <button id="share-link" class="btn btn-ghost">Transmitir um link de vídeo</button>
-              <input id="file-input" type="file" accept="video/*" hidden>
+              <input id="file-input" type="file" accept="video/*,.mkv,.m4v,.mov,.webm" hidden>
             </div>
             <p class="stage-empty-hint">Só quem transmite controla pause, avanço e qualidade.</p>
           </div>
@@ -133,6 +133,15 @@
               </select>
             </label>
             <button id="quality-recalibrate" class="btn btn-ghost btn-small">Recalibrar</button>
+          </div>
+          <!-- Faixa de áudio do arquivo (dual audio): PT-BR em
+               destaque e pré-selecionado; só quem transmite vê. -->
+          <div id="audio-panel" class="quality-panel" hidden>
+            <label id="audio-track-label">
+              Áudio do filme
+              <select id="audio-track-select" aria-label="Faixa de áudio do filme"></select>
+            </label>
+            <span id="audio-note" class="audio-note"></span>
           </div>
         </div>
       </section>

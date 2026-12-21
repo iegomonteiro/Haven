@@ -232,10 +232,26 @@ export class RtcMesh {
         if (!params.encodings?.length) params.encodings = [{}];
         params.encodings[0].maxBitrate = step.bitrate;
         params.encodings[0].maxFramerate = step.fps;
-        params.encodings[0].scaleResolutionDownBy = step.scale;
-        // Quem manda na resolução é a trava, medida pelo fps real.
-        // Nada de o navegador derrubar a resolução escondido.
-        params.degradationPreference = 'maintain-resolution';
+        // Escala calculada da fonte real, não de um 1080p presumido:
+        // guia menor que o degrau não é ampliada, arquivo 4K desce
+        // até o degrau de verdade.
+        const settings = sender.track.getSettings?.() ?? {};
+        const scale = Math.max(
+          1,
+          (settings.width ?? 0) / step.width,
+          (settings.height ?? 0) / step.height,
+        );
+        params.encodings[0].scaleResolutionDownBy = Number.isFinite(scale) && scale > 1
+          ? scale
+          : step.scale > 1 && !settings.width ? step.scale : 1;
+        params.encodings[0].priority = 'high';
+        params.encodings[0].networkPriority = 'high';
+        // Fps estável acima de resolução: 'maintain-resolution'
+        // segurava os pixels e sacrificava os quadros — era o filme
+        // a 12/6 fps em cena de movimento. Com 'maintain-framerate'
+        // o navegador alivia a resolução antes de dropar quadro, e
+        // a trava continua decidindo o degrau pelo fps medido.
+        params.degradationPreference = 'maintain-framerate';
         jobs.push(sender.setParameters(params).catch(() => {}));
       }
     }
@@ -275,6 +291,8 @@ export class RtcMesh {
           width: report.frameWidth ?? 0,
           height: report.frameHeight ?? 0,
           encodeTime: report.totalEncodeTime ?? 0,
+          discarded: report.framesDiscarded ?? 0,
+          cpuSeconds: report.qualityLimitationDurations?.cpu ?? 0,
           limitation: report.qualityLimitationReason ?? 'none',
           at: report.timestamp,
         };
@@ -313,6 +331,8 @@ export class RtcMesh {
         encodeMs: frames > 0
           ? Math.max(0, ((current.encodeTime - before.encodeTime) * 1000) / frames)
           : null,
+        discarded: Math.max(0, current.discarded - before.discarded),
+        cpuMs: Math.max(0, (current.cpuSeconds - before.cpuSeconds) * 1000),
       };
       if (!worst || reading.fps < worst.fps) worst = reading;
     }

@@ -115,3 +115,56 @@ test('fonte entregando e codificador atrás também é estresse', () => {
   feed(lock, 10, 4, { limitation: 'none', sourceFps: 30 });
   assert.ok(lock.stepIndex >= 1, 'devia ter descido');
 });
+
+// Regressão de 21/12/2026: com 2 espectadores, cena de movimento
+// derrubava o fps para 12/6 com a trava presa em 720p — a captura da
+// guia saturava, a fonte só entregava os quadros que sobravam e o
+// reason ficava 'none', então parecia cena parada. Fps intermediário
+// sustentado é colapso de movimento e desce até fluir.
+test('colapso de movimento sem limitação reportada desce e retrava fluido', () => {
+  const lock = new QualityLock();
+  lock.reset(2); // guia de streaming calibra de 864p24
+  lock.setViewers(2); // teto 720p24 com 2 espectadores
+  assert.equal(lock.step.label, '720p24');
+  const choked = { limitation: 'none', sourceFps: 12, encodeMs: 30 };
+  feed(lock, 24, 6, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  assert.equal(lock.step.label, '720p24');
+  feed(lock, 12, 4, choked); // 12 fps sustentado: desce
+  assert.equal(lock.step.label, '640p24');
+  feed(lock, 6, 4, { limitation: 'none', sourceFps: 6, encodeMs: 60 });
+  assert.equal(lock.step.label, '540p24');
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  assert.equal(lock.step.label, '540p24');
+});
+
+test('cena parada de verdade (0-3 fps) continua sem descer', () => {
+  const lock = new QualityLock();
+  lock.reset(3);
+  feed(lock, 24, 6, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  feed(lock, 2, 20, { limitation: 'none', sourceFps: 2, encodeMs: 5 });
+  assert.equal(lock.step.label, '720p24');
+  assert.equal(lock.locked, true);
+});
+
+test('quadros descartados provam sufoco e descem degrau', () => {
+  const lock = new QualityLock();
+  lock.reset(3);
+  feed(lock, 24, 6, { limitation: 'none', sourceFps: 24 });
+  feed(lock, 14, 4, { limitation: 'none', sourceFps: 24, discarded: 9 });
+  assert.equal(lock.step.label, '640p24');
+});
+
+test('segundo espectador derruba o teto para 720p na hora', () => {
+  const lock = new QualityLock();
+  lock.reset(1);
+  feed(lock, 24, 6, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.step.label, '1080p24');
+  assert.equal(lock.setViewers(2), true);
+  assert.equal(lock.step.label, '720p24');
+  assert.equal(lock.setViewers(2), false); // já no teto
+  lock.setManual(0);
+  assert.equal(lock.setViewers(3), false); // manual manda
+});
