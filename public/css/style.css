@@ -331,8 +331,25 @@ input[type="text"]:focus { border-color: var(--amber); }
   flex: 1; min-height: 44px; font-size: 1.15rem;
   background: var(--bg-soft); border: 1px solid var(--card-border); border-radius: 12px;
 }
-.btn-mic { margin-top: 12px; width: 100%; }
+.btn-mic { margin-top: 12px; width: 100%; min-height: 48px; }
 .btn-mic.on { border-color: var(--amber); color: var(--amber); }
+.btn-mic.speaking { box-shadow: 0 0 0 3px rgba(245, 166, 35, 0.45); }
+.voice-volume-row {
+  display: flex; align-items: center; gap: 12px;
+  margin-top: 12px; color: var(--muted); font-size: 0.9rem;
+}
+.voice-volume-row input { flex: 1; min-width: 0; accent-color: var(--amber); min-height: 44px; }
+/* Áudios remotos da voz: invisíveis, mas NUNCA display:none — no
+   iPhone elemento escondido assim pode nascer pausado e mudo. */
+.voice-audios {
+  position: fixed; width: 1px; height: 1px;
+  opacity: 0; pointer-events: none; overflow: hidden;
+}
+.people li.speaking .avatar,
+.people li.speaking .avatar-img {
+  box-shadow: 0 0 0 3px var(--amber);
+}
+.people li.speaking .who { color: var(--amber); font-weight: 700; }
 
 .toast {
   position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom));

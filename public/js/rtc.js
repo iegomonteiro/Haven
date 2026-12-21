@@ -12,7 +12,7 @@
 // sem DTX — ver audio.js); o microfone continua voz. Sem isso o
 // Opus negocia mono e bitrate de chamada, e o fundo do filme some.
 
-import { FILM_AUDIO_BITRATE, mungeOpusMusic } from './audio.js';
+import { FILM_AUDIO_BITRATE, VOICE_AUDIO_BITRATE, mungeOpusAudio } from './audio.js';
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -34,9 +34,13 @@ export class RtcMesh {
     this.peers = new Map(); // id -> { pc, polite, makingOffer, ignoreOffer }
     this.localStream = null; // transmissão (tela/arquivo)
     this.voiceStream = null; // microfone
+    this.filmStreamId = null; // fluxo do filme anunciado (próprio ou remoto)
   }
 
   setSelf(id) { this.selfId = id; }
+
+  /** Qual fluxo é o filme: define o papel de cada seção no SDP. */
+  setFilmStreamId(id) { this.filmStreamId = id || null; }
 
   #ensurePeer(peerId) {
     let entry = this.peers.get(peerId);
@@ -44,14 +48,14 @@ export class RtcMesh {
 
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     // Negociação perfeita: quem tem o id menor é "educado" e cede em colisão.
-    entry = { pc, polite: this.selfId < peerId, makingOffer: false, ignoreOffer: false };
+    entry = { pc, polite: this.selfId < peerId, makingOffer: false, ignoreOffer: false, senders: {}, restartTimer: null, restarts: 0 };
     this.peers.set(peerId, entry);
 
     pc.onicecandidate = ({ candidate }) => {
       if (candidate) this.sendSignal(peerId, { candidate });
     };
-    pc.ontrack = ({ streams }) => {
-      if (streams[0]) this.onRemoteStream(peerId, streams[0]);
+    pc.ontrack = ({ streams, track }) => {
+      if (streams[0]) this.onRemoteStream(peerId, streams[0], track);
     };
     pc.onnegotiationneeded = async () => {
       try {
@@ -63,17 +67,36 @@ export class RtcMesh {
       }
     };
     pc.onconnectionstatechange = () => {
-      if (['failed', 'closed'].includes(pc.connectionState)) this.#dropPeer(peerId);
+      // Recuperação automática: conexão que cai tenta ICE restart
+      // sozinha, sem a pessoa sair e voltar da sala. Só desiste se
+      // o par sumiu da presença (syncPeers) ou a conexão fechou.
+      if (pc.connectionState === 'connected') {
+        entry.restarts = 0;
+        clearTimeout(entry.restartTimer);
+      } else if (['disconnected', 'failed'].includes(pc.connectionState)) {
+        clearTimeout(entry.restartTimer);
+        const delay = pc.connectionState === 'failed' ? 500 : 3000;
+        entry.restartTimer = setTimeout(() => {
+          if (this.peers.get(peerId) !== entry) return;
+          if (['disconnected', 'failed'].includes(pc.connectionState) && entry.restarts < 5) {
+            entry.restarts += 1;
+            try { pc.restartIce(); } catch { /* renegociação seguinte tenta */ }
+          }
+        }, delay);
+      } else if (pc.connectionState === 'closed') {
+        this.#dropPeer(peerId);
+      }
     };
 
-    if (this.localStream) this.#addStream(pc, this.localStream, 'film');
-    if (this.voiceStream) this.#addStream(pc, this.voiceStream, 'voice');
+    if (this.localStream) this.#addStream(entry, this.localStream, 'film');
+    if (this.voiceStream) this.#addStream(entry, this.voiceStream, 'voice');
     return entry;
   }
 
   #dropPeer(peerId) {
     const entry = this.peers.get(peerId);
     if (!entry) return;
+    clearTimeout(entry.restartTimer);
     entry.pc.close();
     this.peers.delete(peerId);
     this.onPeerGone(peerId);
@@ -113,28 +136,50 @@ export class RtcMesh {
     const description = type === 'offer'
       ? await pc.createOffer()
       : await pc.createAnswer();
-    description.sdp = mungeOpusMusic(description.sdp, this.localStream?.id ?? null);
+    description.sdp = mungeOpusAudio(description.sdp, {
+      filmStreamId: this.localStream?.id ?? this.filmStreamId,
+      voiceStreamId: this.voiceStream?.id ?? null,
+    });
     await pc.setLocalDescription(description);
   }
 
-  #addStream(pc, stream, kind = 'film') {
-    for (const track of stream.getTracks()) {
-      const sender = pc.addTrack(track, stream);
-      if (track.kind === 'video') this.#preferH264(pc, sender);
+  #addStream(entry, stream, kind = 'film', onlyTracks = null) {
+    for (const track of onlyTracks ?? stream.getTracks()) {
+      const sender = entry.pc.addTrack(track, stream);
+      entry.senders[`${kind}-${track.kind}`] = sender;
+      if (track.kind === 'video') this.#preferH264(entry.pc, sender);
       if (track.kind === 'audio') this.#tuneAudioSender(sender, kind);
     }
   }
 
-  /** Filme: bitrate generoso e prioridade. Voz: teto de chamada. */
+  /**
+   * Troca a faixa de um sender existente sem renegociar: ligar e
+   * desligar o mic (ou trocar a fonte do filme) não derruba nem
+   * recria a conexão — do outro lado a mesma faixa só volta a
+   * mandar som. Renegociar a cada toggle era caminho para faixa
+   * órfã/muda, principalmente no Safari do iPhone.
+   */
+  #swapTrack(entry, kind, track) {
+    const key = `${kind}-${track?.kind ?? 'audio'}`;
+    const sender = entry.senders[key]
+      ?? (kind === 'voice' ? entry.senders['voice-audio'] : null);
+    if (sender) {
+      sender.replaceTrack(track).catch(() => {});
+      if (track?.kind === 'audio') this.#tuneAudioSender(sender, kind);
+      return true;
+    }
+    return false;
+  }
+
+  /** Filme e voz com bitrate e prioridade próprios: a voz não pode
+   *  ser a primeira a degradar quando a rede aperta. */
   #tuneAudioSender(sender, kind) {
     try {
       const params = sender.getParameters();
       if (!params.encodings?.length) params.encodings = [{}];
-      params.encodings[0].maxBitrate = kind === 'film' ? FILM_AUDIO_BITRATE : 48000;
-      if (kind === 'film') {
-        params.encodings[0].priority = 'high';
-        params.encodings[0].networkPriority = 'high';
-      }
+      params.encodings[0].maxBitrate = kind === 'film' ? FILM_AUDIO_BITRATE : VOICE_AUDIO_BITRATE;
+      params.encodings[0].priority = 'high';
+      params.encodings[0].networkPriority = 'high';
       sender.setParameters(params).catch(() => {});
     } catch { /* sem ajuste, o navegador decide */ }
   }
@@ -154,24 +199,26 @@ export class RtcMesh {
   /** Publica (ou troca) o fluxo da transmissão para todo mundo. */
   setLocalStream(stream) {
     this.localStream = stream;
-    for (const { pc } of this.peers.values()) {
-      // Remove os senders antigos da transmissão (mantém o microfone).
-      for (const sender of pc.getSenders()) {
-        if (sender.track && this.voiceStream?.getTracks().includes(sender.track)) continue;
-        if (sender.track) pc.removeTrack(sender);
+    if (stream) this.filmStreamId = stream.id;
+    for (const entry of this.peers.values()) {
+      const tracks = stream?.getTracks() ?? [];
+      const kinds = new Set(tracks.map((t) => t.kind));
+      // Faixas que sumiram (ex.: guia sem áudio) calam no sender.
+      for (const kind of ['video', 'audio']) {
+        if (!kinds.has(kind)) this.#swapTrack(entry, 'film', null);
       }
-      if (stream) this.#addStream(pc, stream, 'film');
+      const missing = tracks.filter((track) => !this.#swapTrack(entry, 'film', track));
+      if (missing.length && stream) this.#addStream(entry, stream, 'film', missing);
     }
   }
 
   setVoiceStream(stream) {
-    const old = this.voiceStream;
     this.voiceStream = stream;
-    for (const { pc } of this.peers.values()) {
-      for (const sender of pc.getSenders()) {
-        if (sender.track && old?.getTracks().includes(sender.track)) pc.removeTrack(sender);
+    const track = stream?.getAudioTracks()[0] ?? null;
+    for (const entry of this.peers.values()) {
+      if (!this.#swapTrack(entry, 'voice', track) && stream) {
+        this.#addStream(entry, stream, 'voice');
       }
-      if (stream) this.#addStream(pc, stream, 'voice');
     }
   }
 

@@ -72,6 +72,63 @@ test('fiação: guia usa constraints do filme, mic usa as de voz', () => {
   assert.match(app, /audio: FILM_AUDIO_CONSTRAINTS/);
   assert.match(app, /audio: VOICE_AUDIO_CONSTRAINTS/);
   assert.match(app, /tuneFilmAudioTrack/);
-  assert.match(rtc, /mungeOpusMusic/);
+  assert.match(rtc, /mungeOpusAudio/);
   assert.match(rtc, /FILM_AUDIO_BITRATE/);
+});
+
+// Voz nos dois sentidos (21/12/2026): ela não ouvia ele e ele não
+// ouvia ela. Causas tratadas: SDP do espectador negociando o mic
+// como música, <audio> remoto sem play() no iOS, renegociação a
+// cada toggle do mic e DTX cortando fala.
+import {
+  VOICE_AUDIO_BITRATE,
+  mungeOpusAudio,
+  opusVoiceFmtp,
+} from '../public/js/audio.js';
+
+test('Opus da voz: mono, FEC, bitrate folgado, sem DTX', () => {
+  assert.ok(VOICE_AUDIO_BITRATE >= 48000);
+  const fmtp = opusVoiceFmtp('minptime=10;useinbandfec=1;usedtx=1;stereo=1');
+  assert.match(fmtp, /stereo=0/);
+  assert.match(fmtp, /sprop-stereo=0/);
+  assert.match(fmtp, /usedtx=0/);
+  assert.match(fmtp, /useinbandfec=1/);
+  assert.match(fmtp, new RegExp(`maxaveragebitrate=${VOICE_AUDIO_BITRATE}`));
+});
+
+test('SDP do espectador: filme é música, mic dela é voz', () => {
+  const out = mungeOpusAudio(SDP, { filmStreamId: 'filme123', voiceStreamId: 'microfone456' });
+  const [film, voice] = out.split('m=audio').slice(1);
+  assert.match(film, /stereo=1/);
+  assert.match(film, new RegExp(`maxaveragebitrate=${FILM_AUDIO_BITRATE}`));
+  assert.match(voice, /stereo=0/);
+  assert.match(voice, /usedtx=0/);
+  assert.match(voice, new RegExp(`maxaveragebitrate=${VOICE_AUDIO_BITRATE}`));
+  assert.doesNotMatch(voice, /stereo=1/);
+});
+
+test('SDP de quem transmite: voz remota não vira música', () => {
+  const out = mungeOpusAudio(SDP, { filmStreamId: 'filme123', voiceStreamId: null });
+  const [film, voice] = out.split('m=audio').slice(1);
+  assert.match(film, /sprop-stereo=1/);
+  assert.match(voice, /sprop-stereo=0/);
+});
+
+test('fiação da voz: play no iOS, volume, quem fala, sem renegociar', () => {
+  const app = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const rtc = readFileSync(new URL('../public/js/rtc.js', import.meta.url), 'utf8');
+  const room = readFileSync(new URL('../public/room.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/css/style.css', import.meta.url), 'utf8');
+  assert.match(app, /playVoiceAudio/);
+  assert.match(app, /btn-unlock-audio/);
+  assert.match(app, /voice-volume/);
+  assert.match(app, /startLevelMeter/);
+  assert.match(app, /Mic ligado/);
+  assert.match(app, /track\.enabled = state\.micOn/);
+  assert.match(rtc, /replaceTrack/);
+  assert.match(rtc, /restartIce/);
+  assert.match(rtc, /VOICE_AUDIO_BITRATE/);
+  assert.match(room, /id="voice-volume"/);
+  assert.doesNotMatch(room, /id="voice-audios" hidden/);
+  assert.match(css, /\.people li\.speaking/);
 });

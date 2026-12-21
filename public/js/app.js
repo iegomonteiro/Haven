@@ -7,7 +7,7 @@
 //   a informação dela fica fora do palco — tela cheia é só o filme.
 
 import { RtcMesh } from './rtc.js';
-import { FILM_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS, tuneFilmAudioTrack } from './audio.js';
+import { FILM_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS, tuneFilmAudioTrack, tuneVoiceAudioTrack } from './audio.js';
 import { QualityLock, STEPS } from './quality.js';
 import { initProfileForm, loadProfile } from './profile.js';
 import { avatarUrl } from './account.js';
@@ -26,6 +26,9 @@ const state = {
   localSource: null, // 'screen' | 'file' | 'link'
   objectUrl: null,
   micStream: null,
+  micOn: false,
+  voiceVolume: Math.min(100, Math.max(0, Number(localStorage.getItem('haven.voiceVolume') ?? 100) || 0)),
+  speaking: new Set(),
   quality: new QualityLock(),
   statsTimer: null,
   lastSample: null,
@@ -131,9 +134,11 @@ if (!roomCode) {
 // ------------------------------------------------------------ conexão
 const mesh = new RtcMesh({
   sendSignal: (to, data) => send({ type: 'signal', to, data }),
-  onRemoteStream: (peerId, stream) => handleRemoteStream(peerId, stream),
+  onRemoteStream: (peerId, stream, track) => handleRemoteStream(peerId, stream, track),
   onPeerGone: (peerId) => {
     document.querySelector(`audio[data-voice="${peerId}"]`)?.remove();
+    stopLevelMeter(peerId);
+    state.speaking.delete(peerId);
   },
 });
 
@@ -174,6 +179,7 @@ function handleMessage(msg) {
       state.roomName = msg.roomName || '';
       state.poll = msg.poll || null;
       mesh.setSelf(msg.selfId);
+      mesh.setFilmStreamId(msg.stream?.streamId ?? null);
       mesh.syncPeers(msg.peers.map((p) => p.id));
       enterRoom();
       if (state.stream) recordSessionOnce();
@@ -212,6 +218,7 @@ function handleMessage(msg) {
     case 'stream-started':
       state.streamerId = msg.streamerId;
       state.stream = msg.stream;
+      mesh.setFilmStreamId(msg.stream?.streamId ?? null);
       state.playback = { playing: true, time: 0, duration: 0, at: Date.now() };
       renderPeople();
       renderStage();
@@ -219,6 +226,7 @@ function handleMessage(msg) {
       break;
 
     case 'stream-stopped':
+      mesh.setFilmStreamId(null);
       if (!isStreamer()) clearRemoteStage();
       state.streamerId = null;
       state.stream = null;
@@ -267,6 +275,7 @@ $('copy-code').addEventListener('click', async () => {
 
 $('leave-room').addEventListener('click', () => {
   leaving = true;
+  for (const track of state.micStream?.getTracks() ?? []) track.stop();
   stopStreaming();
   mesh.close();
   state.ws?.close();
@@ -280,6 +289,8 @@ function renderPeople() {
   $('people-count').textContent = `(${state.peers.length})`;
   for (const peer of state.peers) {
     const li = document.createElement('li');
+    li.dataset.peerId = peer.id;
+    if (state.speaking.has(peer.id)) li.classList.add('speaking');
     let avatar;
     if (peer.avatarStyle && peer.avatarSeed) {
       avatar = document.createElement('img');
@@ -302,10 +313,12 @@ function renderPeople() {
       tag.className = 'tag';
       tag.textContent = 'transmitindo';
       li.appendChild(tag);
-    } else if (peer.micOn) {
+    }
+    if (peer.micOn) {
       const mic = document.createElement('span');
       mic.className = 'mic';
-      mic.textContent = '🎙️';
+      mic.title = 'Microfone ligado';
+      mic.textContent = state.speaking.has(peer.id) ? '🔊' : '🎙️';
       li.appendChild(mic);
     }
     list.appendChild(li);
@@ -563,10 +576,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ------------------------------------------------------------ receber
-function handleRemoteStream(peerId, stream) {
+function handleRemoteStream(peerId, stream, track) {
   // A transmissão é o fluxo anunciado pelo servidor; o resto é voz.
   if (state.stream && stream.id === state.stream.streamId) {
-    video.srcObject = stream;
+    if (video.srcObject !== stream) video.srcObject = stream;
     video.muted = false;
     video.play().catch(() => {
       toast('Toca no palco para liberar o som.');
@@ -576,15 +589,114 @@ function handleRemoteStream(peerId, stream) {
     renderStage();
     return;
   }
-  // Voz de outra pessoa: um <audio> escondido por pessoa.
+  // Voz de outra pessoa: um <audio> por pessoa, FORA de container
+  // escondido e com play() explícito. No iPhone, áudio remoto criado
+  // sem gesto do usuário nasce pausado e ninguém ouve nada — era o
+  // bug dos dois lados. Se o play for bloqueado, aparece o botão
+  // "Liberar som da voz" e qualquer toque na sala tenta de novo.
   let audio = document.querySelector(`audio[data-voice="${peerId}"]`);
   if (!audio) {
     audio = document.createElement('audio');
     audio.dataset.voice = peerId;
     audio.autoplay = true;
+    audio.playsInline = true;
+    audio.setAttribute('playsinline', '');
     $('voice-audios').appendChild(audio);
   }
-  audio.srcObject = stream;
+  audio.volume = state.voiceVolume / 100;
+  audio.muted = false;
+  if (audio.srcObject !== stream) audio.srcObject = stream;
+  playVoiceAudio(audio);
+  if (track?.kind === 'audio') {
+    track.onunmute = () => playVoiceAudio(audio);
+    track.onended = () => stopLevelMeter(peerId);
+  }
+  startLevelMeter(peerId, stream);
+}
+
+function playVoiceAudio(audio) {
+  const attempt = audio.play();
+  if (attempt?.catch) {
+    attempt.then(() => { $('btn-unlock-audio').hidden = true; }).catch(() => {
+      $('btn-unlock-audio').hidden = false;
+    });
+  }
+}
+
+/** Destrava todo o som da sala num gesto do usuário (iOS). */
+function unlockAudio() {
+  resumeAudioContext();
+  document.querySelectorAll('audio[data-voice]').forEach(playVoiceAudio);
+  if (video.srcObject && !isStreamer()) {
+    video.muted = false;
+    video.play().catch(() => {});
+  }
+}
+$('btn-unlock-audio').addEventListener('click', unlockAudio);
+document.addEventListener('pointerdown', unlockAudio, { passive: true });
+
+// ------------------------------------------------------------ quem fala
+// Medidor de nível por fluxo (local e remoto): acende o nome de quem
+// está falando, para os dois lados saberem se a voz está chegando.
+let audioContext = null;
+const levelMeters = new Map(); // peerId -> { analyser, data, streamId }
+let levelTimer = null;
+
+function resumeAudioContext() {
+  try {
+    audioContext ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+  } catch { /* sem medidor, a voz segue normal */ }
+  return audioContext;
+}
+
+function startLevelMeter(peerId, stream) {
+  const ctx = resumeAudioContext();
+  if (!ctx || !stream?.getAudioTracks().length) return;
+  const existing = levelMeters.get(peerId);
+  if (existing?.streamId === stream.id) return;
+  stopLevelMeter(peerId);
+  try {
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    levelMeters.set(peerId, {
+      analyser, source, streamId: stream.id,
+      data: new Uint8Array(analyser.fftSize),
+    });
+  } catch { return; }
+  if (!levelTimer) levelTimer = setInterval(updateSpeaking, 140);
+}
+
+function stopLevelMeter(peerId) {
+  const meter = levelMeters.get(peerId);
+  if (!meter) return;
+  try { meter.source.disconnect(); } catch { /* já desconectado */ }
+  levelMeters.delete(peerId);
+}
+
+function updateSpeaking() {
+  let changed = false;
+  for (const [peerId, meter] of levelMeters) {
+    meter.analyser.getByteTimeDomainData(meter.data);
+    let sum = 0;
+    for (const value of meter.data) {
+      const centered = (value - 128) / 128;
+      sum += centered * centered;
+    }
+    const rms = Math.sqrt(sum / meter.data.length);
+    const talking = rms > 0.018;
+    if (talking !== state.speaking.has(peerId)) {
+      if (talking) state.speaking.add(peerId);
+      else state.speaking.delete(peerId);
+      changed = true;
+    }
+  }
+  if (changed) {
+    renderPeople();
+    $('btn-mic').classList.toggle('speaking', state.micOn && state.speaking.has(state.selfId));
+  }
 }
 
 function clearRemoteStage() {
@@ -768,28 +880,70 @@ function floatReaction(emoji) {
 }
 
 // ------------------------------------------------------------ voz
+// Estado óbvio: mic ligado ou mudo, sem meio-termo. Mutar só desliga
+// a faixa (enabled=false) — a conexão e a faixa continuam vivas, sem
+// renegociar, então desmutar volta na hora dos dois lados.
+function renderMicButton() {
+  const button = $('btn-mic');
+  button.textContent = state.micOn
+    ? '🎙️ Mic ligado — tocar para mutar'
+    : '🔇 Mic mudo — tocar para falar';
+  button.classList.toggle('on', state.micOn);
+  button.setAttribute('aria-pressed', String(state.micOn));
+}
+
 $('btn-mic').addEventListener('click', async () => {
+  unlockAudio();
   if (state.micStream) {
-    for (const track of state.micStream.getTracks()) track.stop();
-    state.micStream = null;
-    mesh.setVoiceStream(null);
-    send({ type: 'mic-state', on: false });
-    $('btn-mic').textContent = '🎙️ Entrar na voz';
-    $('btn-mic').classList.remove('on');
+    state.micOn = !state.micOn;
+    for (const track of state.micStream.getAudioTracks()) track.enabled = state.micOn;
+    send({ type: 'mic-state', on: state.micOn });
+    renderMicButton();
     return;
   }
   try {
-    state.micStream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: VOICE_AUDIO_CONSTRAINTS,
     });
-    mesh.setVoiceStream(state.micStream);
+    for (const track of stream.getAudioTracks()) {
+      tuneVoiceAudioTrack(track);
+      track.enabled = true;
+      track.addEventListener('ended', () => {
+        // Fone arrancado / permissão revogada: volta ao estado mudo
+        // claro e deixa entrar de novo com um toque, sem sair da sala.
+        state.micStream = null;
+        state.micOn = false;
+        mesh.setVoiceStream(null);
+        send({ type: 'mic-state', on: false });
+        renderMicButton();
+        toast('O microfone caiu. Toca em "Mic mudo" para entrar na voz de novo.');
+      });
+    }
+    state.micStream = stream;
+    state.micOn = true;
+    mesh.setVoiceStream(stream);
     send({ type: 'mic-state', on: true });
-    $('btn-mic').textContent = '🎙️ Sair da voz';
-    $('btn-mic').classList.add('on');
+    renderMicButton();
+    startLevelMeter(state.selfId, stream);
   } catch {
-    toast('Não consegui abrir o microfone. Confere a permissão do navegador.');
+    toast('Não consegui abrir o microfone. Confere a permissão do navegador para este site.');
   }
 });
+renderMicButton();
+
+// Volume só da voz, separado do filme, salvo no aparelho.
+{
+  const slider = $('voice-volume');
+  slider.value = String(state.voiceVolume);
+  slider.addEventListener('input', () => {
+    state.voiceVolume = Number(slider.value);
+    localStorage.setItem('haven.voiceVolume', String(state.voiceVolume));
+    document.querySelectorAll('audio[data-voice]').forEach((audio) => {
+      audio.volume = state.voiceVolume / 100;
+    });
+    unlockAudio();
+  });
+}
 
 // ------------------------------------------------------------ GIFs
 // Seleção curada de GIFs (CDN do Giphy) + link colado. Busca externa
@@ -929,6 +1083,8 @@ async function renderInviteFriends() {
     list.innerHTML = '';
     for (const item of friendships) {
       const li = document.createElement('li');
+    li.dataset.peerId = peer.id;
+    if (state.speaking.has(peer.id)) li.classList.add('speaking');
       li.className = 'simple-row';
       const img = document.createElement('img');
       img.className = 'avatar-img small';

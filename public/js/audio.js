@@ -10,6 +10,9 @@
 /** Bitrate do áudio do filme: Opus estéreo generoso, sem DTX. */
 export const FILM_AUDIO_BITRATE = 160000;
 
+/** Bitrate da voz: folgado para fala clara, sem competir com o filme. */
+export const VOICE_AUDIO_BITRATE = 64000;
+
 /** Captura do som do filme: sem processamento de voz, estéreo. */
 export const FILM_AUDIO_CONSTRAINTS = {
   echoCancellation: false,
@@ -25,7 +28,14 @@ export const VOICE_AUDIO_CONSTRAINTS = {
   noiseSuppression: true,
   autoGainControl: true,
   channelCount: { ideal: 1 },
+  sampleRate: { ideal: 48000 },
 };
+
+/** Marca a faixa do microfone como fala (o navegador prioriza voz). */
+export function tuneVoiceAudioTrack(track) {
+  if (!track || track.kind !== 'audio') return;
+  try { track.contentHint = 'speech'; } catch { /* navegador antigo */ }
+}
 
 /**
  * Marca a faixa do filme como música e reforça as constraints.
@@ -57,6 +67,25 @@ export function opusMusicFmtp(existing = '') {
     .join(';');
 }
 
+/** Parâmetros Opus de voz: mono, FEC, sem DTX cortando sílabas. */
+export function opusVoiceFmtp(existing = '') {
+  const params = new Map();
+  for (const part of String(existing).split(';')) {
+    const [key, value] = part.split('=').map((s) => s?.trim());
+    if (key) params.set(key, value ?? '');
+  }
+  params.set('stereo', '0');
+  params.set('sprop-stereo', '0');
+  params.set('usedtx', '0'); // DTX come começo de frase e fala baixa
+  params.set('useinbandfec', '1');
+  params.set('maxaveragebitrate', String(VOICE_AUDIO_BITRATE));
+  params.set('maxplaybackrate', '48000');
+  params.set('minptime', '10');
+  return [...params.entries()]
+    .map(([key, value]) => (value === '' ? key : `${key}=${value}`))
+    .join(';');
+}
+
 /**
  * Ajusta o fmtp do Opus no SDP para modo música (estéreo, bitrate
  * generoso, sem DTX). Sem isso o Opus negocia como voz: mono e
@@ -68,6 +97,21 @@ export function opusMusicFmtp(existing = '') {
  * para declarar que recebe o filme em estéreo.
  */
 export function mungeOpusMusic(sdp, streamId = null) {
+  return mungeOpusAudio(sdp, { filmStreamId: streamId });
+}
+
+/**
+ * Ajusta cada seção de áudio do SDP pelo papel dela: a do filme
+ * vira música (estéreo, bitrate generoso, sem DTX) e qualquer outra
+ * (microfone local ou voz remota) vira voz (mono, FEC, sem DTX).
+ *
+ * Antes, quem assistia sem transmitir ajustava TODAS as seções para
+ * música — inclusive a do próprio microfone — e a voz saía negociada
+ * como música estéreo com DTX, cortando fala. Agora o papel é
+ * explícito: `filmStreamId` é o fluxo anunciado pelo servidor (ou o
+ * local, para quem transmite) e `voiceStreamId` o microfone local.
+ */
+export function mungeOpusAudio(sdp, { filmStreamId = null, voiceStreamId = null } = {}) {
   if (!sdp) return sdp;
   const lines = String(sdp).split(/\r\n|\n/);
   const sections = [];
@@ -83,9 +127,16 @@ export function mungeOpusMusic(sdp, streamId = null) {
 
   const adjusted = sections.map((section) => {
     if (!section[0]?.startsWith('m=audio')) return section;
-    if (streamId && !section.some((l) => l.startsWith(`a=msid:${streamId} `))) {
-      return section;
-    }
+    const msid = section
+      .map((l) => l.match(/^a=msid:(\S+)\s/)?.[1])
+      .find(Boolean);
+    const isFilm = filmStreamId
+      ? msid === filmStreamId
+      : !voiceStreamId || msid !== voiceStreamId;
+    // Sem saber qual é o filme (espectador sem anúncio ainda), só a
+    // seção do microfone local é voz com certeza; o resto declara
+    // receber estéreo. Com o anúncio, o papel é exato.
+    const fmtp = isFilm ? opusMusicFmtp : opusVoiceFmtp;
     const opus = section
       .map((l) => l.match(/^a=rtpmap:(\d+) opus\/48000/i)?.[1])
       .find(Boolean);
@@ -95,9 +146,9 @@ export function mungeOpusMusic(sdp, streamId = null) {
       const match = line.match(new RegExp(`^a=fmtp:${opus}\\s+(.*)$`));
       if (!match) return line;
       found = true;
-      return `a=fmtp:${opus} ${opusMusicFmtp(match[1])}`;
+      return `a=fmtp:${opus} ${fmtp(match[1])}`;
     });
-    if (!found) out.push(`a=fmtp:${opus} ${opusMusicFmtp('')}`);
+    if (!found) out.push(`a=fmtp:${opus} ${fmtp('')}`);
     return out;
   });
 
