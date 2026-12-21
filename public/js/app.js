@@ -7,6 +7,7 @@
 //   a informação dela fica fora do palco — tela cheia é só o filme.
 
 import { RtcMesh } from './rtc.js';
+import { MicController } from './mic.js';
 import { FILM_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS, tuneFilmAudioTrack, tuneVoiceAudioTrack } from './audio.js';
 import { QualityLock, STEPS } from './quality.js';
 import { initProfileForm, loadProfile } from './profile.js';
@@ -26,7 +27,8 @@ const state = {
   localSource: null, // 'screen' | 'file' | 'link'
   objectUrl: null,
   micStream: null,
-  micOn: false,
+  micOn: false, // faixa viva agora (não é a intenção: ver mic.js)
+  micStatus: 'off', // off | on | restoring | blocked
   voiceVolume: Math.min(100, Math.max(0, Number(localStorage.getItem('haven.voiceVolume') ?? 100) || 0)),
   speaking: new Set(),
   quality: new QualityLock(),
@@ -212,7 +214,9 @@ function handleMessage(msg) {
       if (rejoining) { renderPeople(); renderStage(); renderPoll(); } else enterRoom();
       if (rejoining) {
         // Retoma o que esta aba já estava fazendo antes da queda.
-        if (state.micOn) send({ type: 'mic-state', on: true });
+        send({ type: 'mic-state', on: state.micStatus === 'on' });
+        if (state.micStream) startLevelMeter(state.selfId, state.micStream);
+        mic.handleReturn(); // reconectou: mic volta sozinho se estava ligado
         if (state.localStream && !state.streamerId) {
           send({
             type: 'start-stream', source: state.localSource || 'screen',
@@ -319,7 +323,7 @@ $('copy-code').addEventListener('click', async () => {
 
 $('leave-room').addEventListener('click', () => {
   leaving = true;
-  for (const track of state.micStream?.getTracks() ?? []) track.stop();
+  mic.dispose();
   stopStreaming();
   mesh.close();
   state.ws?.close();
@@ -677,7 +681,12 @@ function unlockAudio() {
   }
 }
 $('btn-unlock-audio').addEventListener('click', unlockAudio);
-document.addEventListener('pointerdown', unlockAudio, { passive: true });
+document.addEventListener('pointerdown', (event) => {
+  unlockAudio();
+  // Se o iOS exigiu gesto para devolver o mic, o primeiro toque em
+  // qualquer lugar da sala restaura — sem precisar caçar o botão.
+  if (!event.target.closest?.('#btn-mic')) mic.retryOnGesture();
+}, { passive: true });
 
 // ------------------------------------------------------------ quem fala
 // Medidor de nível por fluxo (local e remoto): acende o nome de quem
@@ -689,7 +698,8 @@ let levelTimer = null;
 function resumeAudioContext() {
   try {
     audioContext ??= new (window.AudioContext || window.webkitAudioContext)();
-    if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+    // 'interrupted' é o estado do iOS ao trocar de app/bloquear tela.
+    if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
   } catch { /* sem medidor, a voz segue normal */ }
   return audioContext;
 }
@@ -924,56 +934,68 @@ function floatReaction(emoji) {
 }
 
 // ------------------------------------------------------------ voz
-// Estado óbvio: mic ligado ou mudo, sem meio-termo. Mutar só desliga
-// a faixa (enabled=false) — a conexão e a faixa continuam vivas, sem
-// renegociar, então desmutar volta na hora dos dois lados.
+// A intenção ("quero falar") é separada do estado da faixa (mic.js):
+// trocar de app no iPhone mata/muta a faixa, mas não é ele mutando.
+// Ao voltar, o mic restaura sozinho; só o toque em mutar desliga.
+// O botão nunca mente: restaurando/bloqueado têm texto próprio.
+const mic = new MicController({
+  acquire: async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: VOICE_AUDIO_CONSTRAINTS,
+    });
+    for (const track of stream.getAudioTracks()) tuneVoiceAudioTrack(track);
+    return stream;
+  },
+  onStream: (stream) => {
+    state.micStream = stream;
+    mesh.setVoiceStream(stream); // replaceTrack nos pares, sem renegociar
+    if (stream && state.selfId) startLevelMeter(state.selfId, stream);
+  },
+  onState: (status) => {
+    state.micStatus = status;
+    state.micOn = status === 'on';
+    if (status !== 'on') state.speaking.delete(state.selfId);
+    send({ type: 'mic-state', on: status === 'on' });
+    renderMicButton();
+  },
+  isVisible: () => document.visibilityState === 'visible',
+});
+
 function renderMicButton() {
   const button = $('btn-mic');
-  button.textContent = state.micOn
-    ? '🎙️ Mic ligado — tocar para mutar'
-    : '🔇 Mic mudo — tocar para falar';
-  button.classList.toggle('on', state.micOn);
-  button.setAttribute('aria-pressed', String(state.micOn));
+  const labels = {
+    on: '🎙️ Mic ligado — tocar para mutar',
+    restoring: '⏳ Restaurando mic… — tocar para mutar',
+    blocked: '🎙️ Mic pausado pelo aparelho — tocar para voltar',
+    off: '🔇 Mic mudo — tocar para falar',
+  };
+  button.textContent = labels[state.micStatus] ?? labels.off;
+  button.classList.toggle('on', state.micStatus === 'on' || state.micStatus === 'restoring');
+  button.setAttribute('aria-pressed', String(mic.wantMic));
 }
 
 $('btn-mic').addEventListener('click', async () => {
   unlockAudio();
-  if (state.micStream) {
-    state.micOn = !state.micOn;
-    for (const track of state.micStream.getAudioTracks()) track.enabled = state.micOn;
-    send({ type: 'mic-state', on: state.micOn });
-    renderMicButton();
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: VOICE_AUDIO_CONSTRAINTS,
-    });
-    for (const track of stream.getAudioTracks()) {
-      tuneVoiceAudioTrack(track);
-      track.enabled = true;
-      track.addEventListener('ended', () => {
-        // Fone arrancado / permissão revogada: volta ao estado mudo
-        // claro e deixa entrar de novo com um toque, sem sair da sala.
-        state.micStream = null;
-        state.micOn = false;
-        mesh.setVoiceStream(null);
-        send({ type: 'mic-state', on: false });
-        renderMicButton();
-        toast('O microfone caiu. Toca em "Mic mudo" para entrar na voz de novo.');
-      });
-    }
-    state.micStream = stream;
-    state.micOn = true;
-    mesh.setVoiceStream(stream);
-    send({ type: 'mic-state', on: true });
-    renderMicButton();
-    startLevelMeter(state.selfId, stream);
-  } catch {
+  const wasOff = !mic.wantMic;
+  const ok = await mic.toggle();
+  if (wasOff && !ok && mic.status === 'blocked' && !mic.everLive) {
     toast('Não consegui abrir o microfone. Confere a permissão do navegador para este site.');
   }
 });
 renderMicButton();
+
+// Voltar para a sala restaura tudo sozinho: mic (se estava ligado),
+// contexto de áudio e vozes remotas. Cobre troca de app, tela
+// bloqueada, bfcache e troca de guia/minimizar no notebook.
+function handleReturn() {
+  if (document.visibilityState !== 'visible') return;
+  unlockAudio();
+  mic.handleReturn();
+}
+document.addEventListener('visibilitychange', handleReturn);
+window.addEventListener('pageshow', handleReturn);
+window.addEventListener('focus', handleReturn);
+navigator.mediaDevices?.addEventListener?.('devicechange', () => mic.handleReturn());
 
 // Volume só da voz, separado do filme, salvo no aparelho.
 {

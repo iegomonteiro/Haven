@@ -124,7 +124,7 @@ test('fiação da voz: play no iOS, volume, quem fala, sem renegociar', () => {
   assert.match(app, /voice-volume/);
   assert.match(app, /startLevelMeter/);
   assert.match(app, /Mic ligado/);
-  assert.match(app, /track\.enabled = state\.micOn/);
+  assert.match(app, /new MicController/); // intenção separada da faixa
   assert.match(rtc, /replaceTrack/);
   assert.match(rtc, /restartIce/);
   assert.match(rtc, /VOICE_AUDIO_BITRATE/);
