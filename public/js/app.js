@@ -1,0 +1,677 @@
+// HAVEN — interface e fluxo da sala.
+//
+// Regras que a interface mostra (e o servidor garante):
+// - Só quem transmite vê pause/avanço/encerrar/qualidade.
+// - Quem assiste controla só o próprio aparelho: volume, mudo, tela cheia.
+// - A qualidade calibra e trava no melhor degrau estável (quality.js).
+
+import { RtcMesh } from './rtc.js';
+import { QualityLock, STEPS } from './quality.js';
+
+const $ = (id) => document.getElementById(id);
+const COLORS = ['#f5a623', '#ff7a59', '#ffd166', '#7bd88f', '#4cc9f0', '#b388ff', '#ff8fab', '#e8e3d9'];
+
+const state = {
+  ws: null,
+  selfId: null,
+  room: null,
+  peers: [],
+  streamerId: null,
+  stream: null, // { source, title, streamId }
+  playback: null, // { playing, time, duration, at }
+  localStream: null,
+  localSource: null, // 'screen' | 'file' | 'link'
+  objectUrl: null,
+  micStream: null,
+  quality: new QualityLock(),
+  statsTimer: null,
+  lastSample: null,
+  controlsTimer: null,
+};
+
+const isStreamer = () => state.streamerId && state.streamerId === state.selfId;
+const someoneStreaming = () => Boolean(state.streamerId);
+
+// ------------------------------------------------------------ utilidades
+let toastTimer = null;
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 3400);
+}
+
+function fmtTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const s = Math.floor(seconds);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${rest}` : `${m}:${rest}`;
+}
+
+function send(msg) {
+  if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
+}
+
+// ------------------------------------------------------------ home
+const nameInput = $('name-input');
+const colorRow = $('color-row');
+let chosenColor = localStorage.getItem('haven.color') || COLORS[0];
+nameInput.value = localStorage.getItem('haven.name') || '';
+
+for (const color of COLORS) {
+  const dot = document.createElement('button');
+  dot.type = 'button';
+  dot.className = 'color-dot';
+  dot.style.background = color;
+  dot.setAttribute('role', 'radio');
+  dot.setAttribute('aria-label', `Cor ${color}`);
+  dot.setAttribute('aria-checked', String(color === chosenColor));
+  dot.addEventListener('click', () => {
+    chosenColor = color;
+    localStorage.setItem('haven.color', color);
+    for (const el of colorRow.children) el.setAttribute('aria-checked', String(el === dot));
+  });
+  colorRow.appendChild(dot);
+}
+
+function identity() {
+  const name = nameInput.value.trim().slice(0, 24);
+  if (name) localStorage.setItem('haven.name', name);
+  return { name: name || 'Convidado', color: chosenColor };
+}
+
+function homeError(text) {
+  const el = $('home-error');
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+$('create-room').addEventListener('click', () => connect({ type: 'create', ...identity() }));
+$('join-room').addEventListener('click', () => {
+  const room = $('room-code-input').value.trim().toUpperCase();
+  if (room.length < 4) return homeError('Digita o código da sala para entrar.');
+  connect({ type: 'join', room, ...identity() });
+});
+$('room-code-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('join-room').click();
+});
+
+// Sala vinda de link compartilhado: ?sala=CODIGO
+const roomFromLink = new URLSearchParams(location.search).get('sala');
+if (roomFromLink) $('room-code-input').value = roomFromLink.toUpperCase().slice(0, 6);
+
+// ------------------------------------------------------------ conexão
+const mesh = new RtcMesh({
+  sendSignal: (to, data) => send({ type: 'signal', to, data }),
+  onRemoteStream: (peerId, stream) => handleRemoteStream(peerId, stream),
+  onPeerGone: (peerId) => {
+    document.querySelector(`audio[data-voice="${peerId}"]`)?.remove();
+  },
+});
+
+function connect(hello) {
+  homeError('');
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  state.ws = new WebSocket(`${proto}://${location.host}/ws`);
+  state.ws.addEventListener('open', () => send(hello));
+  state.ws.addEventListener('message', (event) => {
+    try { handleMessage(JSON.parse(event.data)); } catch { /* mensagem inválida */ }
+  });
+  state.ws.addEventListener('close', () => {
+    if (state.room) toast('Conexão caiu. Recarrega a página para voltar à sala.');
+  });
+}
+
+function handleMessage(msg) {
+  switch (msg.type) {
+    case 'error':
+      if (!state.room) homeError(msg.message);
+      else toast(msg.message);
+      break;
+
+    case 'joined':
+      state.selfId = msg.selfId;
+      state.room = msg.room;
+      state.peers = msg.peers;
+      state.streamerId = msg.streamerId;
+      state.stream = msg.stream;
+      state.playback = msg.state;
+      mesh.setSelf(msg.selfId);
+      mesh.syncPeers(msg.peers.map((p) => p.id));
+      enterRoom();
+      break;
+
+    case 'presence': {
+      const before = new Set(state.peers.map((p) => p.id));
+      state.peers = msg.peers;
+      state.streamerId = msg.streamerId;
+      mesh.syncPeers(msg.peers.map((p) => p.id));
+      for (const peer of msg.peers) {
+        if (!before.has(peer.id) && peer.id !== state.selfId) systemChat(`${peer.name} entrou na sala`);
+      }
+      renderPeople();
+      renderStage();
+      break;
+    }
+
+    case 'chat':
+      addChat(msg);
+      break;
+
+    case 'reaction':
+      floatReaction(msg.emoji);
+      break;
+
+    case 'signal':
+      mesh.handleSignal(msg.from, msg.data);
+      break;
+
+    case 'stream-started':
+      state.streamerId = msg.streamerId;
+      state.stream = msg.stream;
+      state.playback = { playing: true, time: 0, duration: 0, at: Date.now() };
+      renderPeople();
+      renderStage();
+      break;
+
+    case 'stream-stopped':
+      if (!isStreamer()) clearRemoteStage();
+      state.streamerId = null;
+      state.stream = null;
+      state.playback = null;
+      renderPeople();
+      renderStage();
+      break;
+
+    case 'control':
+      state.playback = msg.state;
+      renderPlayback();
+      break;
+
+    case 'quality':
+      if (!isStreamer()) renderQualityChip(msg);
+      break;
+
+    default:
+      break;
+  }
+}
+
+function enterRoom() {
+  $('home').hidden = true;
+  $('room').hidden = false;
+  $('room-code-label').textContent = state.room;
+  history.replaceState(null, '', `?sala=${state.room}`);
+  systemChat(`Sala ${state.room} — compartilha o código com quem vai assistir.`);
+  renderPeople();
+  renderStage();
+}
+
+$('copy-code').addEventListener('click', async () => {
+  const link = `${location.origin}${location.pathname}?sala=${state.room}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Link da sala copiado');
+  } catch {
+    toast(`Código da sala: ${state.room}`);
+  }
+});
+
+$('leave-room').addEventListener('click', () => {
+  stopStreaming();
+  mesh.close();
+  state.ws?.close();
+  location.href = location.pathname;
+});
+
+// ------------------------------------------------------------ pessoas
+function renderPeople() {
+  const list = $('people');
+  list.innerHTML = '';
+  $('people-count').textContent = `(${state.peers.length})`;
+  for (const peer of state.peers) {
+    const li = document.createElement('li');
+    const avatar = document.createElement('span');
+    avatar.className = 'avatar';
+    avatar.style.background = peer.color;
+    avatar.textContent = (peer.name[0] || '?').toUpperCase();
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = peer.id === state.selfId ? `${peer.name} (você)` : peer.name;
+    li.append(avatar, who);
+    if (peer.id === state.streamerId) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = 'transmitindo';
+      li.appendChild(tag);
+    } else if (peer.micOn) {
+      const mic = document.createElement('span');
+      mic.className = 'mic';
+      mic.textContent = '🎙️';
+      li.appendChild(mic);
+    }
+    list.appendChild(li);
+  }
+}
+
+// ------------------------------------------------------------ palco
+const video = $('stage-video');
+
+function renderStage() {
+  const streaming = someoneStreaming();
+  const mine = isStreamer();
+
+  $('stage-empty').hidden = streaming;
+  $('controls').hidden = !streaming;
+  $('source-actions').hidden = streaming;
+
+  if (!streaming) {
+    $('stage-empty-text').textContent = 'Ninguém transmitindo ainda.';
+    $('quality-chip').hidden = true;
+    $('stream-info').textContent = '';
+    $('quality-panel').hidden = true;
+    return;
+  }
+
+  const streamer = state.peers.find((p) => p.id === state.streamerId);
+  const title = state.stream?.title ? ` · ${state.stream.title}` : '';
+  $('stream-info').innerHTML = mine
+    ? `<strong>Você está transmitindo</strong>${title}`
+    : `<strong>${streamer?.name ?? 'Alguém'}</strong> está transmitindo${title}`;
+
+  // Controles da transmissão: só para quem transmite.
+  $('btn-playpause').hidden = !mine;
+  $('btn-stop').hidden = !mine;
+  $('seek-wrap').hidden = !(mine && state.localSource !== 'screen');
+  $('viewer-note').hidden = mine;
+  $('quality-panel').hidden = !mine;
+  renderPlayback();
+  showControls();
+}
+
+function renderPlayback() {
+  const playing = state.playback?.playing ?? true;
+  $('btn-playpause').textContent = playing ? '❚❚' : '▶';
+  $('paused-badge').hidden = playing || !someoneStreaming();
+  if (state.playback?.duration > 0) {
+    const elapsed = playing ? (Date.now() - state.playback.at) / 1000 : 0;
+    const time = Math.min(state.playback.time + elapsed, state.playback.duration);
+    if (document.activeElement !== $('seek')) {
+      $('seek').value = String(Math.round((time / state.playback.duration) * 1000));
+    }
+    $('time-label').textContent = `${fmtTime(time)} / ${fmtTime(state.playback.duration)}`;
+  } else {
+    $('time-label').textContent = '';
+  }
+}
+setInterval(() => { if (someoneStreaming() && !isStreamer()) renderPlayback(); }, 1000);
+
+// Controles somem sozinhos no modo imersivo, voltam ao tocar.
+function showControls() {
+  const controls = $('controls');
+  controls.classList.remove('idle');
+  clearTimeout(state.controlsTimer);
+  if ($('stage').classList.contains('immersive')) {
+    state.controlsTimer = setTimeout(() => controls.classList.add('idle'), 3200);
+  }
+}
+$('stage').addEventListener('pointermove', showControls);
+$('stage').addEventListener('touchstart', showControls, { passive: true });
+
+// ------------------------------------------------------------ transmitir
+async function startStreaming(source, stream, title) {
+  state.localStream = stream;
+  state.localSource = source;
+  mesh.setLocalStream(stream);
+  send({ type: 'start-stream', source, title, streamId: stream.id });
+
+  // Se a pessoa parar pelo botão do navegador, encerra limpo.
+  for (const track of stream.getVideoTracks()) {
+    track.addEventListener('ended', () => { if (isStreamer()) stopStreaming(); });
+  }
+
+  state.quality.reset();
+  state.lastSample = null;
+  await mesh.applyStep(state.quality.step);
+  startStatsLoop();
+  renderStage();
+}
+
+function stopStreaming() {
+  if (!state.localStream && !isStreamer()) return;
+  send({ type: 'stop-stream' });
+  stopStatsLoop();
+  mesh.setLocalStream(null);
+  for (const track of state.localStream?.getTracks() ?? []) track.stop();
+  state.localStream = null;
+  state.localSource = null;
+  if (state.objectUrl) { URL.revokeObjectURL(state.objectUrl); state.objectUrl = null; }
+  video.removeAttribute('src');
+  video.srcObject = null;
+  state.streamerId = null;
+  state.stream = null;
+  renderPeople();
+  renderStage();
+}
+
+$('btn-stop').addEventListener('click', stopStreaming);
+
+$('share-screen').addEventListener('click', async () => {
+  try {
+    // Pede a guia do navegador: menos área para o notebook fraco
+    // capturar e codificar do que a tela toda.
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        width: { ideal: 1920 }, height: { ideal: 1080 },
+        frameRate: { ideal: 30, max: 30 },
+        displaySurface: 'browser',
+      },
+      audio: true,
+    });
+    video.srcObject = stream;
+    video.muted = true; // prévia sem eco; o áudio vai para quem assiste
+    await video.play().catch(() => {});
+    await startStreaming('screen', stream, 'Guia / tela');
+  } catch {
+    toast('Não consegui capturar a guia. Se o streaming tiver proteção, o navegador pode entregar a guia preta.');
+  }
+});
+
+$('share-file').addEventListener('click', () => $('file-input').click());
+$('file-input').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+    state.objectUrl = URL.createObjectURL(file);
+    video.srcObject = null;
+    video.src = state.objectUrl;
+    video.muted = false;
+    await video.play();
+    const stream = video.captureStream ? video.captureStream() : video.mozCaptureStream();
+    await startStreaming('file', stream, file.name);
+    broadcastState('play');
+  } catch {
+    toast('Não consegui tocar esse arquivo aqui. Tenta um MP4 comum.');
+  }
+});
+
+$('share-link').addEventListener('click', async () => {
+  const url = prompt('Cola o link direto do vídeo (MP4):');
+  if (!url) return;
+  try {
+    video.srcObject = null;
+    video.src = url;
+    video.crossOrigin = 'anonymous';
+    video.muted = false;
+    await video.play();
+    const stream = video.captureStream ? video.captureStream() : video.mozCaptureStream();
+    await startStreaming('link', stream, 'Vídeo do link');
+    broadcastState('play');
+  } catch {
+    toast('Esse link não tocou aqui — alguns sites bloqueiam a captura do vídeo.');
+  }
+});
+
+// ------------------------------------------------------------ controles
+// Só quem transmite chega aqui: os botões nem existem para espectador,
+// e o servidor ignora comando forjado de qualquer forma.
+function broadcastState(action = 'state') {
+  if (!isStreamer()) return;
+  const fromFile = state.localSource !== 'screen';
+  state.playback = {
+    playing: fromFile ? !video.paused : state.playback?.playing ?? true,
+    time: fromFile ? video.currentTime : 0,
+    duration: fromFile && Number.isFinite(video.duration) ? video.duration : 0,
+    at: Date.now(),
+  };
+  send({ type: 'control', action, ...state.playback });
+  renderPlayback();
+}
+setInterval(() => { if (isStreamer() && state.localSource !== 'screen') broadcastState('state'); }, 2000);
+
+$('btn-playpause').addEventListener('click', () => {
+  if (!isStreamer()) return;
+  if (state.localSource === 'screen') {
+    // Pausar a guia = parar de enviar quadros novos; quem assiste vê o aviso.
+    const track = state.localStream?.getVideoTracks()[0];
+    if (track) track.enabled = !track.enabled;
+    state.playback = { playing: track?.enabled ?? true, time: 0, duration: 0, at: Date.now() };
+    send({ type: 'control', action: state.playback.playing ? 'play' : 'pause', ...state.playback });
+    renderPlayback();
+  } else if (video.paused) {
+    video.play().then(() => broadcastState('play')).catch(() => {});
+  } else {
+    video.pause();
+    broadcastState('pause');
+  }
+});
+
+$('seek').addEventListener('change', () => {
+  if (!isStreamer() || state.localSource === 'screen' || !Number.isFinite(video.duration)) return;
+  video.currentTime = ($('seek').value / 1000) * video.duration;
+  broadcastState('seek');
+});
+
+// Volume e mudo: do próprio aparelho, para todo mundo.
+$('volume').addEventListener('input', () => {
+  video.volume = $('volume').value / 100;
+  video.muted = video.volume === 0;
+  $('btn-mute').textContent = video.muted ? '🔇' : '🔊';
+});
+$('btn-mute').addEventListener('click', () => {
+  video.muted = !video.muted;
+  $('btn-mute').textContent = video.muted ? '🔇' : '🔊';
+});
+
+// ------------------------------------------------------------ tela cheia
+// iPhone: modo imersivo próprio (o Safari não dá tela cheia comum).
+// Onde o navegador permite, usa a tela cheia nativa e trava a rotação.
+$('btn-fullscreen').addEventListener('click', async () => {
+  const stage = $('stage');
+  if (stage.classList.contains('immersive')) return exitImmersive();
+  if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
+
+  stage.classList.add('immersive');
+  showControls();
+  try {
+    await stage.requestFullscreen?.();
+    await screen.orientation?.lock?.('landscape').catch(() => {});
+  } catch { /* imersivo próprio já resolve no iPhone */ }
+});
+
+function exitImmersive() {
+  $('stage').classList.remove('immersive');
+  $('controls').classList.remove('idle');
+  screen.orientation?.unlock?.();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && $('stage').classList.contains('immersive')
+      && matchMedia('(pointer: fine)').matches) {
+    $('stage').classList.remove('immersive');
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('stage').classList.contains('immersive')) exitImmersive();
+});
+
+// ------------------------------------------------------------ receber
+function handleRemoteStream(peerId, stream) {
+  // A transmissão é o fluxo anunciado pelo servidor; o resto é voz.
+  if (state.stream && stream.id === state.stream.streamId) {
+    video.srcObject = stream;
+    video.muted = false;
+    video.play().catch(() => {
+      toast('Toca no palco para liberar o som.');
+      video.muted = true;
+      video.play().catch(() => {});
+    });
+    renderStage();
+    return;
+  }
+  // Voz de outra pessoa: um <audio> escondido por pessoa.
+  let audio = document.querySelector(`audio[data-voice="${peerId}"]`);
+  if (!audio) {
+    audio = document.createElement('audio');
+    audio.dataset.voice = peerId;
+    audio.autoplay = true;
+    $('voice-audios').appendChild(audio);
+  }
+  audio.srcObject = stream;
+}
+
+function clearRemoteStage() {
+  if (video.srcObject && video.srcObject !== state.localStream) video.srcObject = null;
+  $('quality-chip').hidden = true;
+}
+
+// ------------------------------------------------------------ qualidade
+const qualitySelect = $('quality-select');
+STEPS.forEach((step, index) => {
+  const option = document.createElement('option');
+  option.value = String(index);
+  option.textContent = `Travar em ${step.label}`;
+  qualitySelect.appendChild(option);
+});
+
+qualitySelect.addEventListener('change', async () => {
+  if (!isStreamer()) return;
+  if (qualitySelect.value === 'auto') state.quality.setAuto();
+  else state.quality.setManual(Number(qualitySelect.value));
+  await mesh.applyStep(state.quality.step);
+  renderQualityChip();
+});
+
+$('quality-recalibrate').addEventListener('click', async () => {
+  if (!isStreamer()) return;
+  state.quality.reset();
+  qualitySelect.value = 'auto';
+  await mesh.applyStep(state.quality.step);
+  renderQualityChip();
+  toast('Recalibrando a qualidade…');
+});
+
+function renderQualityChip(remote = null) {
+  const chip = $('quality-chip');
+  if (!someoneStreaming()) { chip.hidden = true; return; }
+  chip.hidden = false;
+  if (remote) {
+    chip.textContent = remote.width
+      ? `recebendo ${remote.width}×${remote.height} · ${Math.round(remote.fps)} fps · ${remote.label}${remote.locked ? ' (travada)' : ''}`
+      : remote.label;
+    return;
+  }
+  const stats = state.lastStats;
+  chip.textContent = stats?.width
+    ? `${stats.width}×${stats.height} · ${Math.round(stats.fps)} fps · ${stats.mbps.toFixed(1).replace('.', ',')} Mbps · ${state.quality.describe()}`
+    : state.quality.describe();
+}
+
+function startStatsLoop() {
+  stopStatsLoop();
+  state.statsTimer = setInterval(async () => {
+    if (!isStreamer()) return;
+    const reading = await mesh.readSendStats(state.lastSample);
+    if (!reading) {
+      renderQualityChip();
+      return;
+    }
+    state.lastSample = reading.sample;
+    state.lastStats = reading;
+
+    const before = state.quality.stepIndex;
+    const result = state.quality.feed(reading.fps);
+    if (result === 'dropped' && state.quality.stepIndex !== before) {
+      await mesh.applyStep(state.quality.step);
+    }
+    renderQualityChip();
+    send({
+      type: 'quality',
+      label: state.quality.step.label,
+      locked: state.quality.locked,
+      width: reading.width,
+      height: reading.height,
+      fps: Math.round(reading.fps),
+      mbps: Number(reading.mbps.toFixed(1)),
+    });
+  }, 1000);
+}
+
+function stopStatsLoop() {
+  clearInterval(state.statsTimer);
+  state.statsTimer = null;
+  state.lastStats = null;
+}
+
+// ------------------------------------------------------------ chat e reações
+function addChat({ name, color, text }) {
+  const log = $('chat-log');
+  const row = document.createElement('div');
+  row.className = 'chat-msg';
+  const from = document.createElement('span');
+  from.className = 'from';
+  from.style.color = color;
+  from.textContent = name;
+  row.append(from, document.createTextNode(text));
+  log.appendChild(row);
+  log.scrollTop = log.scrollHeight;
+}
+
+function systemChat(text) {
+  const log = $('chat-log');
+  const row = document.createElement('div');
+  row.className = 'chat-system';
+  row.textContent = text;
+  log.appendChild(row);
+  log.scrollTop = log.scrollHeight;
+}
+
+$('chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('chat-input').value.trim();
+  if (!text) return;
+  $('chat-input').value = '';
+  send({ type: 'chat', text });
+});
+
+document.querySelectorAll('[data-reaction]').forEach((button) => {
+  button.addEventListener('click', () => send({ type: 'reaction', emoji: button.dataset.reaction }));
+});
+
+function floatReaction(emoji) {
+  const el = document.createElement('span');
+  el.className = 'reaction-float';
+  el.textContent = emoji;
+  el.style.left = `${8 + Math.random() * 80}%`;
+  $('reactions-layer').appendChild(el);
+  setTimeout(() => el.remove(), 2700);
+}
+
+// ------------------------------------------------------------ voz
+$('btn-mic').addEventListener('click', async () => {
+  if (state.micStream) {
+    for (const track of state.micStream.getTracks()) track.stop();
+    state.micStream = null;
+    mesh.setVoiceStream(null);
+    send({ type: 'mic-state', on: false });
+    $('btn-mic').textContent = '🎙️ Entrar na voz';
+    $('btn-mic').classList.remove('on');
+    return;
+  }
+  try {
+    state.micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    mesh.setVoiceStream(state.micStream);
+    send({ type: 'mic-state', on: true });
+    $('btn-mic').textContent = '🎙️ Sair da voz';
+    $('btn-mic').classList.add('on');
+  } catch {
+    toast('Não consegui abrir o microfone. Confere a permissão do navegador.');
+  }
+});

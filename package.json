@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.17.1"
+  },
+  "description": "HAVEN — watch party simples: quem transmite controla, qualidade travada no melhor degrau estável.",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "haven",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
