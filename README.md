@@ -48,6 +48,18 @@ A porta vem de `PORT`.
   voz dele, separado. Sem ducking: voz da sala não abaixa o filme.
 - Codec preferido **H.264**: o iPhone decodifica por hardware e um
   notebook fraco codifica com menos CPU que VP9/AV1.
+- **MKV dual audio sem converter nada fora**: as faixas são lidas do
+  próprio contêiner (`container.js`, MKV/WebM e MP4) e a faixa em
+  português nasce selecionada. Se ela não toca no navegador
+  (AC3/DTS) ou não é a padrão, o HAVEN decodifica só esse áudio em
+  trechos de ~24s à frente do ponto atual (`filmaudio.js`,
+  FFmpeg.wasm no aparelho de quem transmite, arquivo montado sem
+  upload) e agenda sincronizado com o vídeo, que segue intacto.
+  Pausar congela os dois relógios; buscar ou trocar de faixa
+  ressincroniza sem derrubar a sala. O núcleo do decodificador
+  (~31 MB) baixa uma vez, só quando um arquivo precisa dele, e fica
+  em cache do navegador. A biblioteca `@ffmpeg/ffmpeg` (MIT) vai
+  embutida em `public/vendor/ffmpeg/`.
 
 ## Decisões e limites da v1
 

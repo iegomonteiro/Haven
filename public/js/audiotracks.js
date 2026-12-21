@@ -26,17 +26,38 @@ const LANGUAGE_NAMES = {
   ko: 'Coreano', kor: 'Coreano', und: 'Sem idioma', '': 'Sem idioma',
 };
 
-/** Rótulo claro da faixa, com PT-BR em destaque. */
+/** Rótulo claro da faixa, com PT-BR e codec em destaque. */
 export function trackLabel(track, index) {
   const lang = LANGUAGE_NAMES[(track?.language || '').toLowerCase()]
     ?? (track?.language || '').toUpperCase();
   const name = track?.label?.trim();
-  const base = name && name.toLowerCase() !== lang.toLowerCase()
+  let base = name && name.toLowerCase() !== lang.toLowerCase()
     ? `${lang} — ${name}`
     : lang;
+  const codec = { ac3: 'AC3', eac3: 'E-AC3', dts: 'DTS', aac: 'AAC', truehd: 'TrueHD' }[track?.codec];
+  if (codec && !base.toUpperCase().includes(codec)) base = `${base} · ${codec}`;
   return isPortuguese(track)
     ? `★ ${base} (PT-BR)`
     : `${base} · faixa ${index + 1}`;
+}
+
+/**
+ * A faixa escolhida precisa ser decodificada pelo HAVEN (trechos),
+ * em vez de ir pelo caminho nativo do elemento de vídeo?
+ * - codec que o navegador não toca (AC3/DTS/TrueHD): sim;
+ * - várias faixas, escolhida não é a padrão e o navegador não expõe
+ *   o seletor (MKV no Brave): sim, senão vai a faixa errada;
+ * - elemento sem áudio capturado: sim.
+ * Fora isso, caminho nativo, leve como sempre foi.
+ */
+export function needsDecodedAudio(tracks, selectedIndex, { nativeExposed = false, capturedAudio = 1 } = {}) {
+  const list = [...(tracks ?? [])];
+  const selected = list[selectedIndex];
+  if (!selected) return false;
+  if (selected.codec && !['aac', 'mp3', 'opus', 'vorbis', 'flac', 'pcm'].includes(selected.codec)) return true;
+  if (capturedAudio === 0) return true;
+  if (list.length > 1 && !selected.default && !nativeExposed) return true;
+  return false;
 }
 
 /**
@@ -74,7 +95,9 @@ export function selectorState(tracks, capturedAudioTracks) {
 }
 
 export const SELECTOR_NOTES = {
-  hidden: 'O navegador não expõe as faixas de áudio deste arquivo, então vai a faixa padrão dele. Para garantir PT-BR, converte o arquivo deixando só a faixa PT-BR em AAC (MP4).',
-  silent: 'Este arquivo veio sem áudio tocável aqui (MKV com AC3/DTS costuma acontecer). Converte a faixa PT-BR para AAC num MP4 que o som vai junto.',
+  hidden: 'O navegador não expõe as faixas deste arquivo, então vai a faixa padrão dele.',
+  silent: 'Este arquivo veio sem áudio tocável aqui.',
   single: 'Uma faixa de áudio só neste arquivo.',
+  decoded: 'Áudio decodificado pelo HAVEN direto do arquivo — quem assiste ouve essa faixa.',
+  noPortuguese: 'Este arquivo não tem faixa em português; vai a faixa selecionada.',
 };

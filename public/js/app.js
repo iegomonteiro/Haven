@@ -10,7 +10,12 @@ import { RtcMesh } from './rtc.js';
 import { MicController } from './mic.js';
 import { FILM_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS, tuneFilmAudioTrack, tuneVoiceAudioTrack } from './audio.js';
 import { QualityLock, STEPS } from './quality.js';
-import { preferredTrackIndex, selectTrack, selectorState, trackLabel, SELECTOR_NOTES } from './audiotracks.js';
+import {
+  isPortuguese, needsDecodedAudio, preferredTrackIndex, selectTrack,
+  selectorState, trackLabel, SELECTOR_NOTES,
+} from './audiotracks.js';
+import { probeFileTracks } from './container.js';
+import { FilmAudioEngine } from './filmaudio.js';
 import { initProfileForm, loadProfile } from './profile.js';
 import { avatarUrl } from './account.js';
 
@@ -27,6 +32,11 @@ const state = {
   localStream: null,
   localSource: null, // 'screen' | 'file' | 'link'
   objectUrl: null,
+  fileRef: null, // arquivo transmitido (para ler/decodificar faixas)
+  fileTracks: null, // faixas lidas do contêiner (MKV/MP4)
+  audioMode: 'native', // 'native' | 'decoded' (PT-BR decodificado no HAVEN)
+  filmAudio: null, // FilmAudioEngine quando audioMode === 'decoded'
+  filmMuted: false,
   micStream: null,
   micOn: false, // faixa viva agora (não é a intenção: ver mic.js)
   micStatus: 'off', // off | on | restoring | blocked
@@ -497,6 +507,11 @@ function stopStreaming() {
   video.srcObject = null;
   state.streamerId = null;
   state.stream = null;
+  state.filmAudio?.stop();
+  state.filmAudio = null;
+  state.fileRef = null;
+  state.fileTracks = null;
+  state.audioMode = 'native';
   $('audio-panel').hidden = true;
   renderPeople();
   renderStage();
@@ -527,43 +542,143 @@ $('share-screen').addEventListener('click', async () => {
   }
 });
 
-// Seletor de faixa de áudio do arquivo: PT-BR pré-selecionado e em
-// destaque quando o navegador expõe as faixas; trocar muda só a
-// faixa enabled do elemento, sem derrubar transmissão nem sala.
-// Sem faixas expostas (Brave/MKV) ou sem áudio tocável (AC3/DTS),
-// aviso honesto em vez de seletor fingido.
+// -------------------------------------------------- áudio do arquivo
+// As faixas são lidas do próprio contêiner (container.js): MKV dual
+// audio mostra inglês e PT-BR com codec, mesmo quando o Brave não
+// expõe o seletor. PT-BR nasce selecionado. Se a faixa não toca no
+// navegador (AC3/DTS) ou não é a padrão, o HAVEN decodifica só esse
+// áudio em trechos sincronizados (filmaudio.js) — sem converter o
+// filme fora, sem recodificar o vídeo. Fora isso, caminho nativo.
+function renderAudioPanel(tracks, selected, note = '') {
+  const select = $('audio-track-select');
+  select.innerHTML = '';
+  tracks.forEach((track, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = trackLabel(track, index);
+    select.appendChild(option);
+  });
+  select.value = String(selected);
+  select.dataset.current = String(selected);
+  select.disabled = tracks.length < 2;
+  $('audio-track-label').hidden = tracks.length === 0;
+  $('audio-note').textContent = note;
+  $('audio-panel').hidden = false;
+}
+
+function audioNoteFor(tracks, selected) {
+  if (tracks.length && !tracks.some(isPortuguese)) return SELECTOR_NOTES.noPortuguese;
+  if (state.audioMode === 'decoded') return SELECTOR_NOTES.decoded;
+  if (tracks.length === 1) return SELECTOR_NOTES.single;
+  return '';
+}
+
+function filmAudioStatus(status, percent) {
+  const note = $('audio-note');
+  if (status === 'loading') {
+    note.textContent = percent
+      ? `Preparando o áudio em português… baixando o decodificador (${percent}%, só na primeira vez).`
+      : 'Preparando o áudio em português…';
+  } else if (status === 'preparing') {
+    note.textContent = 'Preparando o áudio em português…';
+  } else if (status === 'ready') {
+    note.textContent = SELECTOR_NOTES.decoded;
+  } else if (status === 'error') {
+    note.textContent = 'Não consegui decodificar essa faixa aqui. O vídeo segue, mas o som pode ficar na faixa padrão.';
+    toast('O áudio em português falhou aqui — o vídeo segue transmitindo.');
+  }
+}
+
+/** Troca a faixa de áudio do fluxo transmitido, sem renegociar sala. */
+function swapFilmAudioTrack(track) {
+  const stream = state.localStream;
+  if (!stream) return;
+  for (const old of stream.getAudioTracks()) stream.removeTrack(old);
+  if (track) {
+    tuneFilmAudioTrack(track);
+    stream.addTrack(track);
+  }
+  // Antes do anúncio da transmissão, só monta o fluxo: publicar na
+  // malha agora faria o espectador confundir o filme com voz.
+  if (state.stream) mesh.setLocalStream(stream);
+}
+
+/**
+ * Liga a faixa escolhida: nativa quando o navegador dá conta,
+ * decodificada pelo HAVEN quando não dá (AC3/DTS, PT-BR fora do
+ * padrão no MKV). Retorna o modo que ficou valendo.
+ */
+async function applyAudioTrack(selected, capturedAudio = 1) {
+  const tracks = state.fileTracks ?? [];
+  const nativeTracks = video.audioTracks ? [...video.audioTracks] : [];
+  const decoded = needsDecodedAudio(tracks, selected, {
+    nativeExposed: nativeTracks.length > 1,
+    capturedAudio,
+  });
+  if (!decoded) {
+    state.filmAudio?.detach();
+    state.audioMode = 'native';
+    video.muted = state.filmMuted;
+    if (nativeTracks.length) selectTrack(nativeTracks, selected);
+    if (state.localStream && state.localSource === 'file') {
+      const captured = video.captureStream ? video.captureStream(24) : video.mozCaptureStream(24);
+      swapFilmAudioTrack(captured.getAudioTracks()[0] ?? null);
+    }
+    return 'native';
+  }
+  video.muted = true; // faixa padrão cala; quem fala é a decodificada
+  if (!state.filmAudio) {
+    state.filmAudio = new FilmAudioEngine({ video, onStatus: filmAudioStatus });
+  }
+  const engine = state.filmAudio;
+  const wasDecoded = state.audioMode === 'decoded';
+  state.audioMode = 'decoded';
+  if (wasDecoded && engine.file === state.fileRef) {
+    await engine.setTrack(tracks[selected].audioIndex);
+  } else {
+    const audioStream = await engine.prepare(state.fileRef, tracks[selected].audioIndex);
+    if (state.localStream) swapFilmAudioTrack(audioStream.getAudioTracks()[0]);
+    engine.start();
+  }
+  engine.setLocalVolume($('volume').value / 100, state.filmMuted);
+  return 'decoded';
+}
+
+// Link direto: sem arquivo para ler, vale o seletor nativo de sempre.
 function setupAudioTrackSelector(capturedAudioTracks) {
   const tracks = video.audioTracks ? [...video.audioTracks] : [];
   const mode = selectorState(tracks, capturedAudioTracks);
-  const select = $('audio-track-select');
-  const label = $('audio-track-label');
-  const note = $('audio-note');
-  select.innerHTML = '';
   if (mode === 'tracks' || mode === 'single') {
     const chosen = selectTrack(tracks, preferredTrackIndex(tracks));
-    tracks.forEach((track, index) => {
-      const option = document.createElement('option');
-      option.value = String(index);
-      option.textContent = trackLabel(track, index);
-      select.appendChild(option);
-    });
-    select.value = String(chosen);
-    select.disabled = mode === 'single';
-    label.hidden = false;
-    note.textContent = mode === 'single' ? SELECTOR_NOTES.single : '';
+    renderAudioPanel(tracks, chosen, mode === 'single' ? SELECTOR_NOTES.single : '');
   } else {
-    label.hidden = true;
-    note.textContent = SELECTOR_NOTES[mode];
+    renderAudioPanel([], 0, SELECTOR_NOTES[mode]);
   }
-  $('audio-panel').hidden = false;
   return mode;
 }
 
-$('audio-track-select').addEventListener('change', () => {
+$('audio-track-select').addEventListener('change', async () => {
   if (!isStreamer() || state.localSource === 'screen') return;
-  const tracks = video.audioTracks ? [...video.audioTracks] : [];
-  selectTrack(tracks, Number($('audio-track-select').value));
-  toast('Faixa de áudio trocada — quem assiste já ouve a nova.');
+  const selected = Number($('audio-track-select').value);
+  const select = $('audio-track-select');
+  const previous = select.dataset.current ?? String(selected);
+  select.disabled = true;
+  try {
+    if (state.localSource === 'file' && state.fileTracks?.length) {
+      await applyAudioTrack(selected);
+      $('audio-note').textContent = audioNoteFor(state.fileTracks, selected);
+    } else {
+      const tracks = video.audioTracks ? [...video.audioTracks] : [];
+      selectTrack(tracks, selected);
+    }
+    select.dataset.current = String(selected);
+    toast('Faixa de áudio trocada — quem assiste já ouve a nova.');
+  } catch {
+    select.value = previous; // não finge que trocou
+    filmAudioStatus('error');
+  } finally {
+    select.disabled = (state.fileTracks?.length ?? 2) < 2;
+  }
 });
 
 $('share-file').addEventListener('click', () => $('file-input').click());
@@ -572,25 +687,63 @@ $('file-input').addEventListener('change', async (event) => {
   event.target.value = '';
   if (!file) return;
   try {
+    state.fileRef = file;
+    state.audioMode = 'native';
+    // Lê as faixas do contêiner antes de tocar: é daqui que sai o
+    // PT-BR pré-selecionado, mesmo no MKV que o Brave não expõe.
+    const probe = await probeFileTracks(file).catch(() => null);
+    state.fileTracks = probe?.audioTracks ?? null;
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
     state.objectUrl = URL.createObjectURL(file);
     video.srcObject = null;
     video.src = state.objectUrl;
     video.muted = false;
+    state.filmMuted = false;
     await video.play();
     // Legenda embutida em português, se houver, ligada na prévia.
     for (const track of video.textTracks ?? []) {
       track.mode = /^pt/i.test(track.language || '') ? 'showing' : 'disabled';
     }
-    // PT-BR pré-selecionado antes de capturar, quando exposto.
-    setupAudioTrackSelector(1);
     // captureStream(24): sem o teto, captura na taxa da tela (60)
     // e o codificador descarta quadro à toa no notebook fraco.
     const stream = video.captureStream ? video.captureStream(24) : video.mozCaptureStream(24);
-    await startStreaming('file', stream, file.name);
+    const tracks = state.fileTracks ?? [];
+    if (tracks.length) {
+      const selected = preferredTrackIndex(tracks);
+      renderAudioPanel(tracks, selected, '');
+      const nativeTracks = video.audioTracks ? [...video.audioTracks] : [];
+      const decoded = needsDecodedAudio(tracks, selected, {
+        nativeExposed: nativeTracks.length > 1,
+        capturedAudio: stream.getAudioTracks().length,
+      });
+      if (decoded) {
+        // Prepara o áudio PT-BR antes de anunciar a transmissão:
+        // ninguém entra ouvindo a faixa errada ou o mudo.
+        video.pause();
+        state.localStream = stream;
+        state.localSource = 'file';
+        let decodeFailed = false;
+        try {
+          await applyAudioTrack(selected, stream.getAudioTracks().length);
+        } catch {
+          decodeFailed = true;
+          state.audioMode = 'native';
+          video.muted = false;
+        }
+        await startStreaming('file', stream, file.name);
+        await video.play().catch(() => {});
+        if (decodeFailed) filmAudioStatus('error');
+        else $('audio-note').textContent = audioNoteFor(tracks, selected);
+      } else {
+        if (nativeTracks.length) selectTrack(nativeTracks, selected);
+        await startStreaming('file', stream, file.name);
+        $('audio-note').textContent = audioNoteFor(tracks, selected);
+      }
+    } else {
+      await startStreaming('file', stream, file.name);
+      setupAudioTrackSelector(stream.getAudioTracks().length);
+    }
     broadcastState('play');
-    // Estado final honesto: sem áudio capturado, o painel avisa.
-    setupAudioTrackSelector(stream.getAudioTracks().length);
   } catch {
     $('audio-panel').hidden = true;
     toast('Não consegui tocar esse arquivo aqui. Tenta um MP4 comum (H.264 + AAC).');
@@ -601,6 +754,9 @@ $('share-link').addEventListener('click', async () => {
   const url = prompt('Cola o link direto do vídeo (MP4):');
   if (!url) return;
   try {
+    state.fileRef = null;
+    state.fileTracks = null;
+    state.audioMode = 'native';
     video.srcObject = null;
     video.src = url;
     video.crossOrigin = 'anonymous';
@@ -656,15 +812,27 @@ $('seek').addEventListener('change', () => {
   broadcastState('seek');
 });
 
-// Volume e mudo: do próprio aparelho, para todo mundo.
-$('volume').addEventListener('input', () => {
-  video.volume = $('volume').value / 100;
-  video.muted = video.volume === 0;
-  $('btn-mute').textContent = video.muted ? '🔇' : '🔊';
-});
+// Volume e mudo: do próprio aparelho, para todo mundo. No modo
+// decodificado, o elemento fica mudo (faixa padrão) e quem manda no
+// som local é o ganho do motor — sem calar quem assiste.
+function applyLocalVolume(fromSlider = false) {
+  const volume = $('volume').value / 100;
+  if (fromSlider) state.filmMuted = volume === 0;
+  video.volume = volume;
+  if (state.audioMode === 'decoded' && isStreamer()) {
+    video.muted = true;
+    state.filmAudio?.setLocalVolume(volume, state.filmMuted);
+  } else if (isStreamer() && state.localSource === 'screen') {
+    video.muted = true; // prévia da guia sem eco
+  } else {
+    video.muted = state.filmMuted;
+  }
+  $('btn-mute').textContent = state.filmMuted ? '🔇' : '🔊';
+}
+$('volume').addEventListener('input', () => applyLocalVolume(true));
 $('btn-mute').addEventListener('click', () => {
-  video.muted = !video.muted;
-  $('btn-mute').textContent = video.muted ? '🔇' : '🔊';
+  state.filmMuted = !state.filmMuted;
+  applyLocalVolume();
 });
 
 // ------------------------------------------------------------ tela cheia
