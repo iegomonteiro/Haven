@@ -38,7 +38,7 @@
 #room[data-role="transmitindo"] #viewer-note,
 #room[data-role="livre"] #controls,
 #room[data-role="livre"] #quality-panel,
-#room[data-role="livre"] #quality-chip { display: none !important; }
+#room[data-role="livre"] #quality-info { display: none !important; }
 
 html, body { margin: 0; padding: 0; }
 
@@ -234,16 +234,6 @@ input[type="text"]:focus { border-color: var(--amber); }
   pointer-events: none;
 }
 
-.quality-chip {
-  position: absolute; top: 14px; left: 14px;
-  background: rgba(5, 8, 15, 0.78);
-  border: 1px solid var(--card-border);
-  color: var(--muted);
-  padding: 7px 12px; border-radius: 999px;
-  font-size: 0.8rem; pointer-events: none;
-  max-width: calc(100% - 28px);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
 
 .reactions-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .reaction-float {
@@ -290,6 +280,8 @@ input[type="text"]:focus { border-color: var(--amber); }
 }
 .stream-info { color: var(--muted); font-size: 0.92rem; }
 .stream-info strong { color: var(--text); }
+/* qualidade discreta fora do palco; em tela cheia não aparece */
+.quality-info { color: var(--muted); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
 .quality-panel { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.9rem; }
 .quality-panel select {
   background: var(--card); color: var(--text);
@@ -367,7 +359,6 @@ input[type="text"]:focus { border-color: var(--amber); }
   padding-left: calc(14px + var(--safe-left));
   padding-right: calc(14px + var(--safe-right));
 }
-.stage.immersive .quality-chip { top: calc(12px + var(--safe-top)); left: calc(12px + var(--safe-left)); }
 .stage:fullscreen { border: 0; border-radius: 0; background: #000; }
 
 /* ---------------- celular ---------------- */
@@ -403,8 +394,7 @@ input[type="text"]:focus { border-color: var(--amber); }
   .seek-wrap { gap: 8px; }
   .time-label { font-size: 0.78rem; }
 
-  .quality-chip { top: 10px; left: 10px; padding: 5px 9px; font-size: 0.74rem; }
-  .paused-badge { top: 46px; font-size: 0.82rem; padding: 6px 12px; }
+  .paused-badge { top: 12px; font-size: 0.82rem; padding: 6px 12px; }
 
   .stage-under { padding-top: 10px; }
   .quality-panel { flex-wrap: wrap; }

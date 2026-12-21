@@ -22,7 +22,7 @@ test('espectador não vê controles de transmissão nem qualidade', () => {
 });
 
 test('palco livre não mostra controles nem selo de qualidade', () => {
-  for (const id of ['controls', 'quality-panel', 'quality-chip']) {
+  for (const id of ['controls', 'quality-panel', 'quality-info']) {
     assert.match(css, new RegExp(`#room\\[data-role="livre"\\] #${id}`), id);
   }
 });
@@ -35,6 +35,18 @@ test('app marca o papel da sala e entra com o palco no topo', () => {
 test('elementos de transmissão nascem escondidos no HTML', () => {
   assert.match(html, /id="controls"[^>]*hidden/);
   assert.match(html, /id="quality-panel"[^>]*hidden/);
-  assert.match(html, /id="quality-chip"[^>]*hidden/);
+  assert.match(html, /id="quality-info"[^>]*hidden/);
   assert.match(html, /id="room"[^>]*hidden/);
+});
+
+test('nada técnico sobre o filme: qualidade fora do palco', () => {
+  // Print do Iego em tela cheia (20/12/2026): o selo "recebendo
+  // 960×415 · 24 fps · 540p24 (travada)" sobre o filme incomodou.
+  // O indicador saiu do palco e virou linha discreta embaixo dele.
+  assert.doesNotMatch(html, /quality-chip/);
+  assert.doesNotMatch(css, /\.quality-chip/);
+  assert.doesNotMatch(app, /quality-chip/);
+  const stage = html.slice(html.indexOf('id="stage"'), html.indexOf('stage-under'));
+  assert.doesNotMatch(stage, /quality-info/);
+  assert.match(html, /stage-under[\s\S]*id="quality-info"/);
 });

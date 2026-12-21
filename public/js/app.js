@@ -3,7 +3,8 @@
 // Regras que a interface mostra (e o servidor garante):
 // - Só quem transmite vê pause/avanço/encerrar/qualidade.
 // - Quem assiste controla só o próprio aparelho: volume, mudo, tela cheia.
-// - A qualidade calibra e trava no melhor degrau estável (quality.js).
+// - A qualidade calibra e trava no melhor degrau estável (quality.js);
+//   a informação dela fica fora do palco — tela cheia é só o filme.
 
 import { RtcMesh } from './rtc.js';
 import { QualityLock, STEPS } from './quality.js';
@@ -219,7 +220,7 @@ function handleMessage(msg) {
       break;
 
     case 'quality':
-      if (!isStreamer()) renderQualityChip(msg);
+      if (!isStreamer()) renderQualityInfo(msg);
       break;
 
     default:
@@ -302,7 +303,7 @@ function renderStage() {
 
   if (!streaming) {
     $('stage-empty-text').textContent = 'Ninguém transmitindo ainda.';
-    $('quality-chip').hidden = true;
+    $('quality-info').hidden = true;
     $('stream-info').textContent = '';
     $('quality-panel').hidden = true;
     return;
@@ -559,7 +560,7 @@ function handleRemoteStream(peerId, stream) {
 
 function clearRemoteStage() {
   if (video.srcObject && video.srcObject !== state.localStream) video.srcObject = null;
-  $('quality-chip').hidden = true;
+  $('quality-info').hidden = true;
 }
 
 // ------------------------------------------------------------ qualidade
@@ -576,7 +577,7 @@ qualitySelect.addEventListener('change', async () => {
   if (qualitySelect.value === 'auto') state.quality.setAuto();
   else state.quality.setManual(Number(qualitySelect.value));
   await mesh.applyStep(state.quality.step);
-  renderQualityChip();
+  renderQualityInfo();
 });
 
 $('quality-recalibrate').addEventListener('click', async () => {
@@ -584,22 +585,22 @@ $('quality-recalibrate').addEventListener('click', async () => {
   state.quality.reset();
   qualitySelect.value = 'auto';
   await mesh.applyStep(state.quality.step);
-  renderQualityChip();
+  renderQualityInfo();
   toast('Recalibrando a qualidade…');
 });
 
-function renderQualityChip(remote = null) {
-  const chip = $('quality-chip');
-  if (!someoneStreaming()) { chip.hidden = true; return; }
-  chip.hidden = false;
+function renderQualityInfo(remote = null) {
+  const info = $('quality-info');
+  if (!someoneStreaming()) { info.hidden = true; return; }
+  info.hidden = false;
   if (remote) {
-    chip.textContent = remote.width
+    info.textContent = remote.width
       ? `recebendo ${remote.width}×${remote.height} · ${Math.round(remote.fps)} fps · ${remote.label}${remote.locked ? ' (travada)' : ''}`
       : remote.label;
     return;
   }
   const stats = state.lastStats;
-  chip.textContent = stats?.width
+  info.textContent = stats?.width
     ? `${stats.width}×${stats.height} · ${Math.round(stats.fps)} fps · ${stats.mbps.toFixed(1).replace('.', ',')} Mbps · ${state.quality.describe()}`
     : state.quality.describe();
 }
@@ -610,7 +611,7 @@ function startStatsLoop() {
     if (!isStreamer()) return;
     const reading = await mesh.readSendStats(state.lastSample);
     if (!reading) {
-      renderQualityChip();
+      renderQualityInfo();
       return;
     }
     state.lastSample = reading.sample;
@@ -621,7 +622,7 @@ function startStatsLoop() {
     if (result === 'dropped' && state.quality.stepIndex !== before) {
       await mesh.applyStep(state.quality.step);
     }
-    renderQualityChip();
+    renderQualityInfo();
     send({
       type: 'quality',
       label: state.quality.step.label,
