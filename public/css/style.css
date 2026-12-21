@@ -423,3 +423,59 @@ input[type="text"]:focus { border-color: var(--amber); }
   .reaction-float { animation-duration: 0.01s; }
   .btn { transition: none; }
 }
+
+/* ---------------- páginas separadas: home x sala ----------------
+   Home é perfil + criar/entrar. Sala é só a transmissão, em página
+   própria (/sala/CODIGO): nada da home vaza para dentro dela. */
+body[data-page="home"] .home { min-height: 100dvh; justify-content: center; }
+body[data-page="room"] .room {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+body[data-page="room"] .room-layout { flex: 1; width: 100%; }
+.gate { justify-content: center; min-height: 100dvh; }
+.gate-room { margin: 0; text-align: center; color: var(--muted); }
+.gate-room strong { color: var(--text); letter-spacing: 0.24em; }
+.back-home { text-align: center; color: var(--muted); font-size: 0.92rem; }
+.back-home-btn { text-align: center; }
+.room-error-text { margin: 0; color: var(--muted); line-height: 1.55; text-align: center; }
+
+.profile-preview {
+  display: flex; align-items: center; gap: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  padding: 10px 14px;
+  font-weight: 700;
+}
+.profile-avatar { width: 42px; height: 42px; font-size: 1.05rem; }
+
+.source-choice {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.source-choice button {
+  min-height: 48px;
+  border-radius: 12px;
+  border: 1px solid var(--card-border);
+  background: var(--bg);
+  color: var(--muted);
+  padding: 10px 6px;
+  font-size: 0.92rem;
+}
+.source-choice button[aria-checked="true"] {
+  border-color: var(--amber);
+  color: var(--text);
+  background: rgba(245, 166, 35, 0.12);
+  font-weight: 700;
+}
+.btn[disabled] { opacity: 0.55; cursor: wait; }
+
+@media (max-width: 860px) {
+  body[data-page="home"] .home { justify-content: flex-start; }
+  .gate { justify-content: flex-start; }
+  /* Na sala pelo celular o palco vem primeiro, sem rolar para achar. */
+  body[data-page="room"] .room-layout { align-content: start; }
+}

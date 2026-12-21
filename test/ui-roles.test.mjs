@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('../public/css/style.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../public/room.html', import.meta.url), 'utf8');
 
 test('[hidden] vence qualquer display de classe', () => {
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
@@ -29,7 +29,7 @@ test('palco livre não mostra controles nem selo de qualidade', () => {
 
 test('app marca o papel da sala e entra com o palco no topo', () => {
   assert.match(app, /dataset\.role = !streaming \? 'livre' : mine \? 'transmitindo' : 'espectador'/);
-  assert.match(app, /window\.scrollTo\(0, 0\)/);
+  assert.match(app, /showOnly\('room'\)/);
 });
 
 test('elementos de transmissão nascem escondidos no HTML', () => {

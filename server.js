@@ -29,13 +29,52 @@ app.use((req, res, next) => {
   next();
 });
 app.get('/healthz', (req, res) => res.json({ ok: true, app: 'haven' }));
-app.use(express.static(path.join(__dirname, 'public'), {
+
+const publicDir = path.join(__dirname, 'public');
+const sendPage = (res, file) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(publicDir, file));
+};
+
+// Navegação em páginas separadas, como ele gostava no LOGE:
+// home (perfil, criar/entrar) em / e sala exclusiva em /sala/CODIGO.
+// Link antigo ?sala=CODIGO redireciona para o endereço novo.
+app.get('/', (req, res) => {
+  const legacy = String(req.query.sala ?? '').trim().toUpperCase();
+  if (/^[A-Z0-9]{4,12}$/.test(legacy)) return res.redirect(302, `/sala/${legacy}`);
+  return sendPage(res, 'index.html');
+});
+app.get('/sala/:code', (req, res) => sendPage(res, 'room.html'));
+app.get('/sala', (req, res) => res.redirect(302, '/'));
+
+// Criar/conferir sala pela home antes de navegar para a página da sala.
+app.post('/api/rooms', (req, res) => {
+  const room = createRoom();
+  res.status(201).json({ room: room.code });
+});
+app.get('/api/rooms/:code', (req, res) => {
+  const code = String(req.params.code ?? '').trim().toUpperCase();
+  const room = rooms.get(code);
+  if (!room) {
+    return res.status(404).json({
+      exists: false,
+      message: 'Sala não encontrada. Confere o código — ela pode já ter sido encerrada.',
+    });
+  }
+  return res.json({ exists: true, room: room.code });
+});
+
+app.use(express.static(publicDir, {
+  index: false,
   setHeaders(res, filePath) {
     // HTML sempre fresco: ninguém fica preso numa versão antiga em cache.
     if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
   },
 }));
-app.use((req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.use((req, res) => {
+  if (req.path.startsWith('/api/')) return res.status(404).json({ exists: false });
+  return sendPage(res, 'index.html');
+});
 
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
@@ -43,6 +82,15 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 // ---------------------------------------------------------------- salas
 const rooms = new Map(); // código -> { code, peers: Map<id, peer>, streamerId, stream, state }
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem letras/dígitos confusos
+
+function createRoom() {
+  const room = {
+    code: newRoomCode(), peers: new Map(), streamerId: null,
+    stream: null, state: null, emptySince: Date.now(),
+  };
+  rooms.set(room.code, room);
+  return room;
+}
 
 function newRoomCode() {
   let code;
@@ -108,14 +156,14 @@ wss.on('connection', (ws) => {
 
       let room;
       if (msg.type === 'create') {
-        room = { code: newRoomCode(), peers: new Map(), streamerId: null, stream: null, state: null };
-        rooms.set(room.code, room);
+        room = createRoom();
       } else {
         room = rooms.get(cleanText(msg.room, 12).toUpperCase());
         if (!room) return send(peer, { type: 'error', code: 'room-not-found', message: 'Sala não encontrada. Confere o código.' });
       }
 
       peer.room = room;
+      room.emptySince = null;
       room.peers.set(peer.id, peer);
       send(peer, {
         type: 'joined',
@@ -239,8 +287,11 @@ wss.on('connection', (ws) => {
       room.state = null;
       broadcast(room, { type: 'stream-stopped' });
     }
-    if (room.peers.size === 0) rooms.delete(room.code);
-    else broadcast(room, presence(room));
+    if (room.peers.size === 0) {
+      // Folga para recarregar a página da sala e voltar para a mesma:
+      // sala vazia só some depois de alguns minutos sem ninguém.
+      room.emptySince = Date.now();
+    } else broadcast(room, presence(room));
   });
 });
 
@@ -253,5 +304,16 @@ const heartbeat = setInterval(() => {
   }
 }, 30_000);
 wss.on('close', () => clearInterval(heartbeat));
+
+// Limpa salas vazias esquecidas (criadas e nunca ocupadas, ou esvaziadas).
+const roomCleanup = setInterval(() => {
+  const cutoff = Date.now() - 5 * 60_000;
+  for (const [code, room] of rooms) {
+    if (room.peers.size === 0 && room.emptySince && room.emptySince < cutoff) {
+      rooms.delete(code);
+    }
+  }
+}, 30_000);
+wss.on('close', () => clearInterval(roomCleanup));
 
 server.listen(PORT, () => console.log(`HAVEN no ar na porta ${PORT}`));

@@ -7,9 +7,9 @@
 
 import { RtcMesh } from './rtc.js';
 import { QualityLock, STEPS } from './quality.js';
+import { initProfileForm, loadProfile } from './profile.js';
 
 const $ = (id) => document.getElementById(id);
-const COLORS = ['#f5a623', '#ff7a59', '#ffd166', '#7bd88f', '#4cc9f0', '#b388ff', '#ff8fab', '#e8e3d9'];
 
 const state = {
   ws: null,
@@ -55,53 +55,73 @@ function send(msg) {
   if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
 }
 
-// ------------------------------------------------------------ home
-const nameInput = $('name-input');
-const colorRow = $('color-row');
-let chosenColor = localStorage.getItem('haven.color') || COLORS[0];
-nameInput.value = localStorage.getItem('haven.name') || '';
+// ------------------------------------------------------------ entrada
+// A sala é uma página própria (/sala/CODIGO). Com perfil salvo no
+// aparelho entra direto; sem perfil, pede nome/cor antes de entrar.
+const roomCode = (location.pathname.match(/^\/sala\/([A-Za-z0-9]{4,12})\/?$/)?.[1] || '').toUpperCase();
+$('gate-room-code').textContent = roomCode || '------';
+$('room-code-label').textContent = roomCode || '------';
 
-for (const color of COLORS) {
-  const dot = document.createElement('button');
-  dot.type = 'button';
-  dot.className = 'color-dot';
-  dot.style.background = color;
-  dot.setAttribute('role', 'radio');
-  dot.setAttribute('aria-label', `Cor ${color}`);
-  dot.setAttribute('aria-checked', String(color === chosenColor));
-  dot.addEventListener('click', () => {
-    chosenColor = color;
-    localStorage.setItem('haven.color', color);
-    for (const el of colorRow.children) el.setAttribute('aria-checked', String(el === dot));
-  });
-  colorRow.appendChild(dot);
+const profile = initProfileForm();
+let leaving = false;
+let joinedRoom = false;
+
+function showOnly(id) {
+  for (const elId of ['gate', 'room-loading', 'room-error', 'room']) {
+    $(elId).hidden = elId !== id;
+  }
+  window.scrollTo(0, 0);
 }
 
-function identity() {
-  const name = nameInput.value.trim().slice(0, 24);
-  if (name) localStorage.setItem('haven.name', name);
-  return { name: name || 'Convidado', color: chosenColor };
-}
-
-function homeError(text) {
-  const el = $('home-error');
+function gateError(text) {
+  const el = $('gate-error');
   el.textContent = text;
   el.hidden = !text;
 }
 
-$('create-room').addEventListener('click', () => connect({ type: 'create', ...identity() }));
-$('join-room').addEventListener('click', () => {
-  const room = $('room-code-input').value.trim().toUpperCase();
-  if (room.length < 4) return homeError('Digita o código da sala para entrar.');
-  connect({ type: 'join', room, ...identity() });
-});
-$('room-code-input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $('join-room').click();
+function enterWithProfile() {
+  const identity = profile.identity();
+  if (!identity.name) {
+    gateError('Coloca teu nome para entrar — é assim que a turma te vê na sala.');
+    profile.focusName();
+    return;
+  }
+  gateError('');
+  showOnly('room-loading');
+  connect({ type: 'join', room: roomCode, ...identity });
+}
+
+$('gate-enter').addEventListener('click', enterWithProfile);
+$('name-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') enterWithProfile();
 });
 
-// Sala vinda de link compartilhado: ?sala=CODIGO
-const roomFromLink = new URLSearchParams(location.search).get('sala');
-if (roomFromLink) $('room-code-input').value = roomFromLink.toUpperCase().slice(0, 6);
+if (!roomCode) {
+  showOnly('room-error');
+} else if (loadProfile().name) {
+  showOnly('room-loading');
+  connect({ type: 'join', room: roomCode, ...loadProfile() });
+} else {
+  showOnly('gate');
+}
+
+// Fonte preferida escolhida na home: destaca e põe primeiro no palco livre.
+{
+  const preferred = localStorage.getItem('haven.source') || 'screen';
+  const bySource = { screen: $('share-screen'), file: $('share-file'), link: $('share-link') };
+  const chosen = bySource[preferred];
+  if (chosen) {
+    chosen.classList.remove('btn-ghost');
+    chosen.classList.add('btn-primary');
+    for (const [source, button] of Object.entries(bySource)) {
+      if (source !== preferred) {
+        button.classList.remove('btn-primary');
+        button.classList.add('btn-ghost');
+      }
+    }
+    $('source-actions').prepend(chosen);
+  }
+}
 
 // ------------------------------------------------------------ conexão
 const mesh = new RtcMesh({
@@ -113,7 +133,6 @@ const mesh = new RtcMesh({
 });
 
 function connect(hello) {
-  homeError('');
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   state.ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws.addEventListener('open', () => send(hello));
@@ -121,15 +140,23 @@ function connect(hello) {
     try { handleMessage(JSON.parse(event.data)); } catch { /* mensagem inválida */ }
   });
   state.ws.addEventListener('close', () => {
-    if (state.room) toast('Conexão caiu. Recarrega a página para voltar à sala.');
+    if (joinedRoom && !leaving) toast('Conexão caiu. Recarrega a página para voltar à sala.');
   });
 }
 
 function handleMessage(msg) {
   switch (msg.type) {
     case 'error':
-      if (!state.room) homeError(msg.message);
-      else toast(msg.message);
+      if (msg.code === 'room-not-found' && !joinedRoom) {
+        // Sala apagada (deploy/restart do Render free) ou código errado:
+        // mensagem clara e caminho de volta para a home, sem loop.
+        showOnly('room-error');
+      } else if (!joinedRoom) {
+        showOnly('gate');
+        gateError(msg.message);
+      } else {
+        toast(msg.message);
+      }
       break;
 
     case 'joined':
@@ -201,18 +228,17 @@ function handleMessage(msg) {
 }
 
 function enterRoom() {
-  $('home').hidden = true;
-  $('room').hidden = false;
+  joinedRoom = true;
   $('room-code-label').textContent = state.room;
-  window.scrollTo(0, 0); // a sala é a tela: palco visível de cara, sem rolar
-  history.replaceState(null, '', `?sala=${state.room}`);
+  showOnly('room'); // a sala é a página: palco visível de cara, sem rolar
+  history.replaceState(null, '', `/sala/${state.room}`);
   systemChat(`Sala ${state.room} — compartilha o código com quem vai assistir.`);
   renderPeople();
   renderStage();
 }
 
 $('copy-code').addEventListener('click', async () => {
-  const link = `${location.origin}${location.pathname}?sala=${state.room}`;
+  const link = `${location.origin}/sala/${state.room}`;
   try {
     await navigator.clipboard.writeText(link);
     toast('Link da sala copiado');
@@ -222,10 +248,11 @@ $('copy-code').addEventListener('click', async () => {
 });
 
 $('leave-room').addEventListener('click', () => {
+  leaving = true;
   stopStreaming();
   mesh.close();
   state.ws?.close();
-  location.href = location.pathname;
+  location.href = '/'; // sair da sala volta para a home
 });
 
 // ------------------------------------------------------------ pessoas

@@ -16,6 +16,10 @@ A porta vem de `PORT`.
 
 ## Como funciona
 
+- **Home e sala em páginas separadas** (formato do LOGE): a home (`/`)
+  é perfil, criar sala ou entrar com código; a sala (`/sala/CODIGO`)
+  é só a transmissão. Link direto entra na sala, pedindo nome/cor antes
+  se o aparelho ainda não tiver perfil salvo.
 - **Salas por código** (6 caracteres), presença, chat, reações e voz.
 - **Transmissão** de guia/tela, arquivo local ou link direto de vídeo,
   via WebRTC direto entre os aparelhos. O servidor só entrega
@@ -50,9 +54,12 @@ A porta vem de `PORT`.
 ## Estrutura
 
 ```
-server.js              salas, presença, chat e a regra de controle
-public/index.html      home + sala
+server.js              rotas, salas, presença, chat e a regra de controle
+public/index.html      home: perfil, criar sala, entrar com código
+public/room.html       sala: só a transmissão (palco, pessoas, chat)
 public/css/style.css   refúgio noturno (âmbar sobre azul-noite)
+public/js/home.js      fluxo da home
+public/js/profile.js   perfil salvo no aparelho (home e sala)
 public/js/app.js       interface e fluxo da sala
 public/js/rtc.js       malha WebRTC, H.264, estatísticas de envio
 public/js/quality.js   calibração e trava de qualidade

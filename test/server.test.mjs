@@ -115,3 +115,31 @@ test('código de sala inexistente é recusado', async () => {
   assert.equal(error.code, 'room-not-found');
   lone.close();
 });
+
+test('home e sala são páginas separadas, com API de criar/conferir', async () => {
+  const home = await (await fetch(`http://127.0.0.1:${PORT}/`)).text();
+  assert.match(home, /id="create-room"/);
+  assert.doesNotMatch(home, /id="stage-video"/);
+  assert.doesNotMatch(home, /id="chat-log"/);
+
+  const created = await fetch(`http://127.0.0.1:${PORT}/api/rooms`, { method: 'POST' });
+  assert.equal(created.status, 201);
+  const { room } = await created.json();
+  assert.match(room, /^[A-Z0-9]{6}$/);
+
+  const lookup = await fetch(`http://127.0.0.1:${PORT}/api/rooms/${room}`);
+  assert.equal(lookup.status, 200);
+  assert.equal((await lookup.json()).exists, true);
+
+  const missing = await fetch(`http://127.0.0.1:${PORT}/api/rooms/ZZZZZZ`);
+  assert.equal(missing.status, 404);
+
+  const roomPage = await (await fetch(`http://127.0.0.1:${PORT}/sala/${room}`)).text();
+  assert.match(roomPage, /id="stage-video"/);
+  assert.match(roomPage, /id="gate"/);
+  assert.doesNotMatch(roomPage, /id="create-room"/);
+
+  const legacy = await fetch(`http://127.0.0.1:${PORT}/?sala=${room}`, { redirect: 'manual' });
+  assert.equal(legacy.status, 302);
+  assert.equal(legacy.headers.get('location'), `/sala/${room}`);
+});

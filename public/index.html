@@ -9,7 +9,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/style.css">
 </head>
-<body>
+<body data-page="home">
   <!-- Logo oficial: Tela sob o Telhado (tela de cinema sob o telhado da cabana) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="haven-logo" viewBox="0 0 64 64">
@@ -33,9 +33,23 @@
         <input id="name-input" type="text" maxlength="24" autocomplete="name" placeholder="Como te chamam?">
       </label>
 
+      <div class="profile-preview" aria-hidden="true">
+        <span id="profile-avatar" class="avatar profile-avatar">?</span>
+        <span id="profile-preview-name">Seu perfil</span>
+      </div>
+
       <div class="field">
         <span>Cor do seu avatar</span>
         <div id="color-row" class="color-row" role="radiogroup" aria-label="Cor do avatar"></div>
+      </div>
+
+      <div class="field">
+        <span>Quando criar, você vai transmitir</span>
+        <div id="source-choice" class="source-choice" role="radiogroup" aria-label="Fonte da transmissão">
+          <button type="button" data-source="screen" role="radio">Guia / tela</button>
+          <button type="button" data-source="file" role="radio">Arquivo</button>
+          <button type="button" data-source="link" role="radio">Link</button>
+        </div>
       </div>
 
       <button id="create-room" class="btn btn-primary btn-big">Criar uma sala</button>
@@ -56,104 +70,7 @@
     <footer class="credit">Desenvolvido por <a href="https://iego.onrender.com" target="_blank" rel="noopener">Iego</a></footer>
   </main>
 
-  <!-- ===================== SALA ===================== -->
-  <main id="room" class="room" hidden>
-    <header class="room-top">
-      <div class="room-brand">
-        <svg class="room-logo" aria-hidden="true"><use href="#haven-logo"/></svg>
-        <strong>HAVEN</strong>
-      </div>
-      <button id="copy-code" class="code-chip" title="Copiar código da sala">
-        <span id="room-code-label">------</span>
-        <span class="code-chip-hint">copiar</span>
-      </button>
-      <button id="leave-room" class="btn btn-ghost btn-small">Sair</button>
-    </header>
-
-    <div class="room-layout">
-      <section class="stage-wrap" aria-label="Palco">
-        <div id="stage" class="stage">
-          <video id="stage-video" playsinline></video>
-
-          <div id="stage-empty" class="stage-empty">
-            <svg class="stage-empty-logo" aria-hidden="true"><use href="#haven-logo"/></svg>
-            <p id="stage-empty-text">Ninguém transmitindo ainda.</p>
-            <div id="source-actions" class="source-actions">
-              <button id="share-screen" class="btn btn-primary">Transmitir guia ou tela</button>
-              <button id="share-file" class="btn btn-ghost">Transmitir um arquivo</button>
-              <button id="share-link" class="btn btn-ghost">Transmitir um link de vídeo</button>
-              <input id="file-input" type="file" accept="video/*" hidden>
-            </div>
-            <p class="stage-empty-hint">Só quem transmite controla pause, avanço e qualidade.</p>
-          </div>
-
-          <div id="paused-badge" class="paused-badge" hidden>Pausado por quem transmite</div>
-          <div id="reactions-layer" class="reactions-layer" aria-hidden="true"></div>
-
-          <div id="quality-chip" class="quality-chip" hidden></div>
-
-          <!-- Controles: os da transmissão só existem para quem transmite.
-               Volume e tela cheia são de cada aparelho e ficam para todos. -->
-          <div id="controls" class="controls" hidden>
-            <button id="btn-playpause" class="ctl" title="Pausar / continuar" hidden>❚❚</button>
-            <div id="seek-wrap" class="seek-wrap" hidden>
-              <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Avançar ou voltar">
-              <span id="time-label" class="time-label">0:00</span>
-            </div>
-            <span id="viewer-note" class="viewer-note" hidden>Só quem transmite controla</span>
-            <div class="controls-spacer"></div>
-            <button id="btn-mute" class="ctl" title="Mudo do seu aparelho">🔊</button>
-            <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume do seu aparelho">
-            <button id="btn-fullscreen" class="ctl" title="Tela cheia">⛶</button>
-            <button id="btn-stop" class="ctl ctl-danger" title="Encerrar transmissão" hidden>Encerrar</button>
-          </div>
-        </div>
-
-        <div class="stage-under">
-          <div id="stream-info" class="stream-info"></div>
-          <div id="quality-panel" class="quality-panel" hidden>
-            <label>
-              Qualidade
-              <select id="quality-select" aria-label="Qualidade da transmissão">
-                <option value="auto">Automática (trava no melhor)</option>
-              </select>
-            </label>
-            <button id="quality-recalibrate" class="btn btn-ghost btn-small">Recalibrar</button>
-          </div>
-        </div>
-      </section>
-
-      <aside class="side" aria-label="Pessoas e conversa">
-        <section class="side-block">
-          <h2>Na sala <span id="people-count" class="people-count"></span></h2>
-          <ul id="people" class="people"></ul>
-        </section>
-
-        <section class="side-block side-chat">
-          <h2>Conversa</h2>
-          <div id="chat-log" class="chat-log" aria-live="polite"></div>
-          <form id="chat-form" class="chat-form">
-            <input id="chat-input" type="text" maxlength="500" placeholder="Escreve aí…" autocomplete="off">
-            <button class="btn btn-primary btn-small" type="submit">Enviar</button>
-          </form>
-          <div class="reaction-row" aria-label="Reações">
-            <button data-reaction="❤️">❤️</button>
-            <button data-reaction="😂">😂</button>
-            <button data-reaction="😮">😮</button>
-            <button data-reaction="👏">👏</button>
-            <button data-reaction="🍿">🍿</button>
-          </div>
-          <button id="btn-mic" class="btn btn-ghost btn-mic">🎙️ Entrar na voz</button>
-        </section>
-      </aside>
-    </div>
-
-    <footer class="credit">Desenvolvido por <a href="https://iego.onrender.com" target="_blank" rel="noopener">Iego</a></footer>
-  </main>
-
   <div id="toast" class="toast" role="status" hidden></div>
-  <div id="voice-audios" hidden></div>
-
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/home.js"></script>
 </body>
 </html>
