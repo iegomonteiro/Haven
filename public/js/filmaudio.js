@@ -77,14 +77,23 @@ export class FilmAudioEngine {
     this.streamGain = null;
     this.streamDest = null;
     this.segments = new Map(); // start -> { buffer, source, filmStart, ctxStart }
+    // TODAS as fontes já agendadas/tocando, fora do mapa de trechos:
+    // trecho que sai do cache não pode virar áudio órfão tocando ao
+    // fundo depois de um seek. É esta lista que o cancelamento varre.
+    this.liveSources = new Set();
     this.extracting = new Set();
     this.queue = Promise.resolve();
     this.timer = null;
     this.generation = 0; // invalida trechos de faixa/busca antiga
     this.failed = false;
+    this.preparing = false;
     this.bound = {
       pause: () => this.ctx?.suspend().catch(() => {}),
       playing: () => { this.ctx?.resume().catch(() => {}); this.pump(); },
+      // seeking dispara ANTES de o vídeo pousar no ponto novo: invalida
+      // já, sem esperar o seeked — é o que mata o áudio da cena
+      // anterior quando ele pula com a setinha várias vezes seguidas.
+      seeking: () => this.invalidate(),
       seeked: () => this.resync(),
       waiting: () => this.ctx?.suspend().catch(() => {}),
       ended: () => this.cancelScheduled(),
@@ -93,6 +102,11 @@ export class FilmAudioEngine {
 
   /** Carrega o decodificador (uma vez) e monta o arquivo. */
   async prepare(file, audioIndex) {
+    // Arquivo/faixa novos: nada da geração anterior pode continuar
+    // tocando nem ser reaproveitado do cache.
+    this.generation += 1;
+    this.cancelScheduled();
+    this.segments.clear();
     this.file = file;
     this.audioIndex = audioIndex;
     this.onStatus('loading');
@@ -120,9 +134,14 @@ export class FilmAudioEngine {
     }
     await this.ctx.resume().catch(() => {});
     this.onStatus('preparing');
+    this.preparing = true;
     // Primeiro trecho pronto antes de começar: ninguém entra no mudo.
+    const generation = this.generation;
     await this.extractSegment(Math.floor(this.video.currentTime / SEGMENT_SECONDS) * SEGMENT_SECONDS);
-    this.onStatus('ready');
+    if (generation === this.generation) {
+      this.preparing = false;
+      this.onStatus('ready');
+    }
     return this.streamDest.stream;
   }
 
@@ -142,8 +161,15 @@ export class FilmAudioEngine {
     this.cancelScheduled();
     this.segments.clear();
     this.onStatus('preparing');
+    this.preparing = true;
+    const generation = this.generation;
     await this.extractSegment(Math.floor(this.video.currentTime / SEGMENT_SECONDS) * SEGMENT_SECONDS);
-    this.onStatus('ready');
+    // Seek durante a preparação: quem anuncia pronto é o pump,
+    // quando o trecho do ponto novo entrar.
+    if (generation === this.generation) {
+      this.preparing = false;
+      this.onStatus('ready');
+    }
     this.pump();
   }
 
@@ -170,19 +196,45 @@ export class FilmAudioEngine {
     this.streamDest = null;
   }
 
-  resync() {
+  /**
+   * Invalida a geração atual na hora: para e desconecta toda fonte
+   * agendada/tocando e faz qualquer decodificação em andamento ser
+   * descartada ao terminar. Não agenda nada — quem agenda é o
+   * resync/pump já no ponto novo.
+   */
+  invalidate() {
     this.generation += 1;
     this.cancelScheduled();
+  }
+
+  resync() {
+    this.invalidate();
     // Trechos decodificados continuam válidos; só o agendamento muda.
-    for (const segment of this.segments.values()) segment.source = null;
+    // Se o trecho do ponto novo ainda não existe, a tela mostra que
+    // está preparando em vez de silêncio sem explicação.
+    const start = Math.floor(this.video.currentTime / SEGMENT_SECONDS) * SEGMENT_SECONDS;
+    const cached = this.segments.get(start);
+    if (!cached || cached.key !== `${this.audioIndex}:${start}`) {
+      this.preparing = true;
+      this.onStatus('preparing');
+    }
     this.pump();
   }
 
   cancelScheduled() {
-    for (const segment of this.segments.values()) {
-      try { segment.source?.stop(); } catch { /* já parou */ }
-      segment.source = null;
+    // Varre as fontes vivas, não o mapa de trechos: fonte cujo
+    // trecho já saiu do cache continua sendo parada aqui.
+    // stop() + disconnect(): só stop() com o contexto suspenso
+    // (seek dispara waiting/suspend) já deixou fonte antiga tocar
+    // junto da nova ao retomar; desconectada, ela não tem para
+    // onde sair, nem local nem para quem assiste.
+    for (const source of this.liveSources) {
+      try { source.stop(); } catch { /* já parou */ }
+      try { source.disconnect(); } catch { /* já desconectou */ }
+      source.onended = null;
     }
+    this.liveSources.clear();
+    for (const segment of this.segments.values()) segment.source = null;
   }
 
   extractSegment(start) {
@@ -231,12 +283,16 @@ export class FilmAudioEngine {
     while (this.segments.size > 5) {
       const oldest = Math.min(...this.segments.keys());
       if (oldest === currentStart) break;
+      // Nunca descartar trecho com fonte viva: ele viraria áudio
+      // órfão fora do alcance do cancelamento.
+      if (this.segments.get(oldest)?.source) break;
       this.segments.delete(oldest);
     }
   }
 
   pump() {
     if (!this.ctx || this.failed || this.video.paused || this.video.ended) return;
+    const generation = this.generation;
     const now = this.video.currentTime;
     // Deriva grande (trava do vídeo, relógio): ressincroniza em vez
     // de deixar o áudio andando fora do filme.
@@ -249,6 +305,9 @@ export class FilmAudioEngine {
       }
     }
     for (const start of segmentStarts(now, this.video.duration)) {
+      // Seek/troca de faixa no meio do laço: esta geração morreu,
+      // não agenda mais nada dela.
+      if (generation !== this.generation) return;
       const segment = this.segments.get(start);
       if (!segment || segment.key !== `${this.audioIndex}:${start}`) {
         this.extractSegment(start)
@@ -266,8 +325,17 @@ export class FilmAudioEngine {
       segment.source = source;
       segment.filmStart = start + plan.offset;
       segment.ctxStart = this.ctx.currentTime + plan.delay;
-      source.onended = () => { if (segment.source === source) segment.source = null; };
+      this.liveSources.add(source);
+      source.onended = () => {
+        this.liveSources.delete(source);
+        try { source.disconnect(); } catch { /* já desconectou */ }
+        if (segment.source === source) segment.source = null;
+      };
       source.start(segment.ctxStart, plan.offset);
+      if (this.preparing && start <= now && now < start + SEGMENT_SECONDS) {
+        this.preparing = false;
+        this.onStatus('ready');
+      }
     }
   }
 
