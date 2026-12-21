@@ -21,6 +21,25 @@
 
 * { box-sizing: border-box; }
 
+/* O atributo hidden manda de verdade: sem isto, qualquer display:flex
+   de classe (.home, .stage-empty, .controls, .quality-panel) vence o
+   display:none do navegador e o elemento "escondido" aparece na tela —
+   foi o bug do espectador vendo botões de transmissão sobre o vídeo. */
+[hidden] { display: none !important; }
+
+/* Estados da sala por papel (data-role no <main id="room">):
+   cada papel só vê os próprios controles, mesmo se algo escapar no JS. */
+#room[data-role="espectador"] #source-actions,
+#room[data-role="espectador"] #quality-panel,
+#room[data-role="espectador"] #btn-playpause,
+#room[data-role="espectador"] #btn-stop,
+#room[data-role="espectador"] #seek-wrap,
+#room[data-role="transmitindo"] #source-actions,
+#room[data-role="transmitindo"] #viewer-note,
+#room[data-role="livre"] #controls,
+#room[data-role="livre"] #quality-panel,
+#room[data-role="livre"] #quality-chip { display: none !important; }
+
 html, body { margin: 0; padding: 0; }
 
 body {
@@ -359,6 +378,36 @@ input[type="text"]:focus { border-color: var(--amber); }
   .viewer-note { display: none; }
   .home { padding-top: calc(28px + var(--safe-top)); }
   .brand h1 { font-size: 2.2rem; }
+
+  /* topo da sala compacto: marca, código e sair sem apertar */
+  .room { padding-left: calc(12px + var(--safe-left)); padding-right: calc(12px + var(--safe-right)); }
+  .room-top { gap: 8px; padding-bottom: 10px; }
+  .room-logo { width: 28px; height: 28px; }
+  .room-brand { letter-spacing: 0.16em; font-size: 0.92rem; }
+  .code-chip { padding: 8px 12px; min-height: 40px; }
+  .code-chip span:first-child { letter-spacing: 0.18em; }
+
+  /* palco livre: os três botões de fonte precisam caber no 16/9 do
+     celular sem estourar — sem logo grande nem texto sobrando */
+  .stage-empty { gap: 9px; padding: 12px 16px; }
+  .stage-empty-logo { display: none; }
+  .stage-empty p { font-size: 0.92rem; }
+  .stage-empty-hint { display: none; }
+  .source-actions { gap: 8px; width: min(320px, 100%); }
+  .source-actions .btn { min-height: 42px; padding: 9px 16px; font-size: 0.95rem; }
+
+  /* controles proporcionais: mínimos, sem cobrir o filme.
+     Espectador fica só com mudo + tela cheia no canto. */
+  .controls { gap: 8px; padding: 20px 10px calc(10px + var(--safe-bottom)); }
+  .ctl { min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 0.95rem; }
+  .seek-wrap { gap: 8px; }
+  .time-label { font-size: 0.78rem; }
+
+  .quality-chip { top: 10px; left: 10px; padding: 5px 9px; font-size: 0.74rem; }
+  .paused-badge { top: 46px; font-size: 0.82rem; padding: 6px 12px; }
+
+  .stage-under { padding-top: 10px; }
+  .quality-panel { flex-wrap: wrap; }
 }
 
 /* notebook baixo: palco não pode empurrar tudo para fora da tela */

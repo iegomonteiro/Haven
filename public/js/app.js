@@ -204,6 +204,7 @@ function enterRoom() {
   $('home').hidden = true;
   $('room').hidden = false;
   $('room-code-label').textContent = state.room;
+  window.scrollTo(0, 0); // a sala é a tela: palco visível de cara, sem rolar
   history.replaceState(null, '', `?sala=${state.room}`);
   systemChat(`Sala ${state.room} — compartilha o código com quem vai assistir.`);
   renderPeople();
@@ -263,6 +264,10 @@ const video = $('stage-video');
 function renderStage() {
   const streaming = someoneStreaming();
   const mine = isStreamer();
+
+  // Papel explícito na tela: o CSS usa isto para cada papel ver só
+  // os próprios controles (transmitindo / espectador / palco livre).
+  $('room').dataset.role = !streaming ? 'livre' : mine ? 'transmitindo' : 'espectador';
 
   $('stage-empty').hidden = streaming;
   $('controls').hidden = !streaming;
