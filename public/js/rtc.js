@@ -7,6 +7,12 @@
 // notebook codifica com menos CPU que VP9/AV1.
 //
 // A mídia nunca passa pelo servidor: ele só entrega a sinalização.
+//
+// Áudio do filme sai como música (Opus estéreo, bitrate generoso,
+// sem DTX — ver audio.js); o microfone continua voz. Sem isso o
+// Opus negocia mono e bitrate de chamada, e o fundo do filme some.
+
+import { FILM_AUDIO_BITRATE, mungeOpusMusic } from './audio.js';
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -50,7 +56,7 @@ export class RtcMesh {
     pc.onnegotiationneeded = async () => {
       try {
         entry.makingOffer = true;
-        await pc.setLocalDescription();
+        await this.#setLocal(pc, 'offer');
         this.sendSignal(peerId, { description: pc.localDescription });
       } catch { /* renegociação seguinte resolve */ } finally {
         entry.makingOffer = false;
@@ -60,8 +66,8 @@ export class RtcMesh {
       if (['failed', 'closed'].includes(pc.connectionState)) this.#dropPeer(peerId);
     };
 
-    if (this.localStream) this.#addStream(pc, this.localStream);
-    if (this.voiceStream) this.#addStream(pc, this.voiceStream);
+    if (this.localStream) this.#addStream(pc, this.localStream, 'film');
+    if (this.voiceStream) this.#addStream(pc, this.voiceStream, 'voice');
     return entry;
   }
 
@@ -89,7 +95,7 @@ export class RtcMesh {
         if (entry.ignoreOffer) return;
         await pc.setRemoteDescription(data.description);
         if (data.description.type === 'offer') {
-          await pc.setLocalDescription();
+          await this.#setLocal(pc, 'answer');
           this.sendSignal(from, { description: pc.localDescription });
         }
       } else if (data.candidate) {
@@ -98,11 +104,39 @@ export class RtcMesh {
     } catch { /* sinalização se recupera na próxima renegociação */ }
   }
 
-  #addStream(pc, stream) {
+  /**
+   * Descrição local com o Opus do filme em modo música. Quem
+   * transmite ajusta só a seção do fluxo do filme (o microfone
+   * segue voz); quem assiste declara receber estéreo.
+   */
+  async #setLocal(pc, type) {
+    const description = type === 'offer'
+      ? await pc.createOffer()
+      : await pc.createAnswer();
+    description.sdp = mungeOpusMusic(description.sdp, this.localStream?.id ?? null);
+    await pc.setLocalDescription(description);
+  }
+
+  #addStream(pc, stream, kind = 'film') {
     for (const track of stream.getTracks()) {
       const sender = pc.addTrack(track, stream);
       if (track.kind === 'video') this.#preferH264(pc, sender);
+      if (track.kind === 'audio') this.#tuneAudioSender(sender, kind);
     }
+  }
+
+  /** Filme: bitrate generoso e prioridade. Voz: teto de chamada. */
+  #tuneAudioSender(sender, kind) {
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings?.length) params.encodings = [{}];
+      params.encodings[0].maxBitrate = kind === 'film' ? FILM_AUDIO_BITRATE : 48000;
+      if (kind === 'film') {
+        params.encodings[0].priority = 'high';
+        params.encodings[0].networkPriority = 'high';
+      }
+      sender.setParameters(params).catch(() => {});
+    } catch { /* sem ajuste, o navegador decide */ }
   }
 
   #preferH264(pc, sender) {
@@ -126,7 +160,7 @@ export class RtcMesh {
         if (sender.track && this.voiceStream?.getTracks().includes(sender.track)) continue;
         if (sender.track) pc.removeTrack(sender);
       }
-      if (stream) this.#addStream(pc, stream);
+      if (stream) this.#addStream(pc, stream, 'film');
     }
   }
 
@@ -137,7 +171,7 @@ export class RtcMesh {
       for (const sender of pc.getSenders()) {
         if (sender.track && old?.getTracks().includes(sender.track)) pc.removeTrack(sender);
       }
-      if (stream) this.#addStream(pc, stream);
+      if (stream) this.#addStream(pc, stream, 'voice');
     }
   }
 

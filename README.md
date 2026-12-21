@@ -41,6 +41,11 @@ A porta vem de `PORT`.
 - **Tela cheia no iPhone** com modo imersivo próprio (safe-area,
   vídeo inteiro sem cortar legenda); onde o navegador permite,
   usa a tela cheia nativa com trava de rotação.
+- **Áudio do filme como música, não como chamada**: captura sem
+  cancelamento de eco, supressão de ruído nem ganho automático
+  (isso destacava as vozes e comia trilha/fundo), Opus estéreo a
+  160 kbps sem DTX. O microfone da sala mantém o processamento de
+  voz dele, separado. Sem ducking: voz da sala não abaixa o filme.
 - Codec preferido **H.264**: o iPhone decodifica por hardware e um
   notebook fraco codifica com menos CPU que VP9/AV1.
 
@@ -93,6 +98,7 @@ public/js/profile.js   perfil salvo no aparelho (home e sala)
 public/js/app.js       interface e fluxo da sala
 public/js/rtc.js       malha WebRTC, H.264, estatísticas de envio
 public/js/quality.js   calibração e trava de qualidade
+public/js/audio.js     áudio do filme (música) x microfone (voz)
 public/js/account.js   conta, avatar, salas fixas, amigos, convites, histórico
 setup-supabase.sql     tabelas haven_* com RLS (idempotente)
 test/                  testes da trava e do servidor

@@ -7,6 +7,7 @@
 //   a informação dela fica fora do palco — tela cheia é só o filme.
 
 import { RtcMesh } from './rtc.js';
+import { FILM_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS, tuneFilmAudioTrack } from './audio.js';
 import { QualityLock, STEPS } from './quality.js';
 import { initProfileForm, loadProfile } from './profile.js';
 import { avatarUrl } from './account.js';
@@ -381,6 +382,9 @@ $('stage').addEventListener('touchstart', showControls, { passive: true });
 
 // ------------------------------------------------------------ transmitir
 async function startStreaming(source, stream, title) {
+  // Som do filme sem processamento de voz (ver audio.js): trilha,
+  // efeitos e fundo inteiros, não só as vozes.
+  for (const track of stream.getAudioTracks()) tuneFilmAudioTrack(track);
   state.localStream = stream;
   state.localSource = source;
   mesh.setLocalStream(stream);
@@ -427,7 +431,7 @@ $('share-screen').addEventListener('click', async () => {
         frameRate: { ideal: 30, max: 30 },
         displaySurface: 'browser',
       },
-      audio: true,
+      audio: FILM_AUDIO_CONSTRAINTS,
     });
     video.srcObject = stream;
     video.muted = true; // prévia sem eco; o áudio vai para quem assiste
@@ -776,7 +780,7 @@ $('btn-mic').addEventListener('click', async () => {
   }
   try {
     state.micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
+      audio: VOICE_AUDIO_CONSTRAINTS,
     });
     mesh.setVoiceStream(state.micStream);
     send({ type: 'mic-state', on: true });
