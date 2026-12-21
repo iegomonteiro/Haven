@@ -3,13 +3,24 @@
 // Como funciona:
 // - Começa no alvo (1080p30) e calibra rápido, medindo o fps REAL
 //   (quadros codificados por segundo, lidos das estatísticas do envio).
-// - Enquanto o fps não estabiliza, desce degraus depressa.
+// - Fps codificado baixo, sozinho, NÃO é travamento: em cena parada,
+//   filme pausado ou cena escura/estática o codificador pula quadros
+//   legitimamente. Foi assim que a primeira versão despencou até o
+//   piso 540p24 e travou lá com o filme pausado (print de 20/12/2026:
+//   "recebendo 960×415 · 1 fps · 540p24 (travada)").
+// - Só desce degrau com limitação real comprovada: o navegador
+//   reportando limitação de CPU/banda (qualityLimitationReason), tempo
+//   de codificação acima do intervalo do quadro, ou a fonte entregando
+//   quadros que o codificador não acompanha.
 // - Estável por alguns segundos seguidos: TRAVA ali pelo resto da
 //   transmissão. Nunca sobe sozinho — era a subida que fazia oscilar
 //   e dropar o fps de novo.
 // - Travado, só desce em colapso grave e sustentado (ex.: entrou outro
 //   espectador, que é outra codificação no notebook fraco) e retrava
-//   no novo ponto.
+//   no novo ponto. Cena parada nunca destrava nem desce.
+// - Piso prático da calibração automática: 720p24. O 540p24 é
+//   emergência de verdade — só entra com colapso comprovado e
+//   sustentado já no 720p, nunca por leitura enganosa.
 //
 // Cada degrau tem bitrate folgado: o custo de CPU está na resolução e
 // no fps codificados, não no bitrate. Degrau intermediário com bitrate
@@ -22,6 +33,10 @@ export const STEPS = [
   { label: '720p24', width: 1280, height: 720, fps: 24, bitrate: 4_500_000, scale: 1.5 },
   { label: '540p24', width: 960, height: 540, fps: 24, bitrate: 2_500_000, scale: 2 },
 ];
+
+// Último degrau da calibração automática. Abaixo dele (540p24) só em
+// colapso real comprovado e sustentado, ou escolha manual.
+const AUTO_FLOOR = 3; // 720p24
 
 const STABLE_READINGS = 4; // segundos estáveis para travar
 
@@ -37,6 +52,7 @@ export class QualityLock {
     this.stableCount = 0;
     this.nearCount = 0;
     this.collapseCount = 0;
+    this.stressCount = 0;
     this.grace = 2; // leituras de respiro após começar/trocar de degrau
   }
 
@@ -58,13 +74,15 @@ export class QualityLock {
     this.stableCount = 0;
     this.nearCount = 0;
     this.collapseCount = 0;
+    this.stressCount = 0;
     this.grace = 1;
   }
 
-  #drop(count) {
-    const next = Math.min(this.stepIndex + count, STEPS.length - 1);
+  #drop(emergency = false) {
+    const floor = emergency ? STEPS.length - 1 : AUTO_FLOOR;
+    const next = Math.min(this.stepIndex + 1, floor);
     if (next === this.stepIndex) {
-      // Já está no piso: trava aqui, é o melhor que o aparelho aguenta.
+      // Já está no piso (prático ou de emergência): trava aqui.
       this.locked = true;
       return 'locked';
     }
@@ -73,36 +91,107 @@ export class QualityLock {
     this.stableCount = 0;
     this.nearCount = 0;
     this.collapseCount = 0;
+    this.stressCount = 0;
     this.grace = 1;
     return 'dropped';
   }
 
   /**
-   * Alimenta uma leitura de fps real (1 por segundo).
+   * Alimenta uma leitura de envio (1 por segundo).
+   *
+   * @param {number} fps quadros codificados por segundo
+   * @param {object} [signals] sinais que distinguem travamento de
+   *   cena parada:
+   *   - limitation: qualityLimitationReason do envio
+   *     ('none' | 'cpu' | 'bandwidth' | 'other')
+   *   - sourceFps: quadros por segundo que a fonte entrega (captura)
+   *   - encodeMs: tempo médio de codificação por quadro, em ms
+   *   - paused: fonte pausada (arquivo/link pausado ou guia pausada)
+   * Sem sinais, mantém o comportamento antigo (fps baixo = estresse),
+   * que é o que as simulações legadas exercitam.
+   *
    * Retorna 'dropped' | 'locked' | 'stable' | 'waiting'.
    */
-  feed(fps) {
+  feed(fps, signals = null) {
     if (this.manual) return 'locked';
     const target = this.step.fps;
     const ratio = target > 0 ? fps / target : 0;
 
+    const hasSignals = Boolean(signals) && (
+      signals.limitation !== undefined
+      || signals.sourceFps !== undefined
+      || signals.encodeMs !== undefined
+      || signals.paused !== undefined
+    );
+    const limitation = signals?.limitation;
+    const sourceFps = Number.isFinite(signals?.sourceFps) ? signals.sourceFps : null;
+    const encodeMs = Number.isFinite(signals?.encodeMs) ? signals.encodeMs : null;
+
+    // Estresse de verdade: limitação reportada, codificação mais lenta
+    // que o intervalo do quadro, ou fonte entregando e o codificador
+    // ficando para trás. Fps baixo sem nada disso é a fonte parada.
+    const limited = limitation === 'cpu' || limitation === 'bandwidth';
+    const encodeHeavy = encodeMs !== null && fps >= 3 && encodeMs > (1000 / target) * 1.15;
+    const encoderBehind = sourceFps !== null && sourceFps >= target * 0.75 && ratio < 0.75;
+    const stressed = !hasSignals || limited || encodeHeavy || encoderBehind;
+
+    // Fonte pausada/estática: o codificador pula quadro porque não há
+    // quadro novo, não porque não aguenta. Não desce, não trava, não
+    // destrava — só espera a cena voltar a andar.
+    const sourceLow = sourceFps !== null && sourceFps < target * 0.6;
+    const encoderKeepingUp = sourceFps === null || fps >= sourceFps * 0.75;
+    if (signals?.paused || (hasSignals && sourceLow && encoderKeepingUp && !stressed)) {
+      this.collapseCount = 0;
+      this.nearCount = 0;
+      this.stressCount = 0;
+      return this.locked ? 'locked' : 'waiting';
+    }
+
     if (this.locked) {
-      // Só um colapso grave e sustentado destrava — e só para descer.
+      // Só um colapso grave, sustentado e comprovado destrava — e só
+      // para descer. Cena parada já saiu acima; queda sem estresse
+      // (limitação nenhuma) também não mexe.
+      if (!stressed) {
+        this.collapseCount = 0;
+        return 'locked';
+      }
       if (ratio < 0.4) this.collapseCount += 2;
       else if (ratio < 0.6) this.collapseCount += 1;
       else this.collapseCount = 0;
-      if (this.collapseCount >= 4) return this.#drop(1);
+      // No piso prático (720p), cair para 540p exige o dobro de prova.
+      const needed = this.stepIndex >= AUTO_FLOOR ? 8 : 4;
+      if (this.collapseCount >= needed) return this.#drop(this.stepIndex >= AUTO_FLOOR);
       return 'locked';
     }
 
     if (this.grace > 0) {
+      // Respiro após começar/trocar de degrau: o codificador ainda está
+      // assentando, leitura daqui não derruba ninguém.
       this.grace -= 1;
-      // Nem no respiro a gente aceita slideshow: queda brutal desce já.
-      if (ratio < 0.45 && fps > 0) return this.#drop(2);
       return 'waiting';
     }
 
     if (ratio >= 0.85) {
+      this.stableCount += 1;
+      this.nearCount = 0;
+      this.stressCount = 0;
+      if (this.stableCount >= STABLE_READINGS) {
+        this.locked = true;
+        return 'locked';
+      }
+      return 'stable';
+    }
+
+    if (!stressed && ratio < 0.6 && sourceFps === null) {
+      // Fps muito baixo, sem limitação e sem medida da fonte: o mais
+      // provável é cena parada. Não desce nem trava — espera andar.
+      return 'waiting';
+    }
+
+    if (!stressed) {
+      // Sem limitação nenhuma e o codificador acompanhando a fonte:
+      // quem manda no ritmo é a fonte (ex.: filme a 24 fps num degrau
+      // de 30). A resolução está de pé; trava aqui em vez de descer.
       this.stableCount += 1;
       this.nearCount = 0;
       if (this.stableCount >= STABLE_READINGS) {
@@ -113,12 +202,24 @@ export class QualityLock {
     }
 
     this.stableCount = 0;
-    if (ratio < 0.45) return this.#drop(2); // slideshow: pula dois degraus
-    if (ratio < 0.75) return this.#drop(1); // queda clara: desce já
-    // Perto, mas sem estabilizar (ex.: filme 24 fps num degrau de 30):
-    // duas leituras assim e desce para o degrau do ritmo da fonte.
+    if (ratio < 0.75) {
+      // Queda clara e comprovada, sustentada por duas leituras:
+      // desce um degrau — nunca pula os intermediários (720p/864p são
+      // justamente o destino bom para o notebook fraco). No piso
+      // prático, só colapso sustentado por vários segundos abre o 540p.
+      if (this.stepIndex >= AUTO_FLOOR) {
+        this.collapseCount += ratio < 0.4 ? 2 : 1;
+        if (this.collapseCount >= 8) return this.#drop(true);
+        return 'waiting';
+      }
+      this.stressCount += 1;
+      if (this.stressCount >= 2) return this.#drop();
+      return 'waiting';
+    }
+    // Perto, mas sem estabilizar, com estresse: duas leituras assim e
+    // desce para o degrau do ritmo que o aparelho sustenta.
     this.nearCount += 1;
-    if (this.nearCount >= 2) return this.#drop(1);
+    if (this.nearCount >= 2) return this.#drop();
     return 'waiting';
   }
 

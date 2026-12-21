@@ -162,34 +162,93 @@ export class RtcMesh {
   }
 
   /**
-   * Lê o envio real de um espectador: fps codificado, resolução e Mbps.
-   * É essa medida (não um campo que pode vir zerado) que alimenta a trava.
+   * Lê o envio real: fps codificado, resolução, Mbps e os sinais que
+   * distinguem travamento de cena parada — limitação reportada pelo
+   * navegador (qualityLimitationReason), fps que a fonte entrega
+   * (media-source) e tempo de codificação por quadro. Fps codificado
+   * baixo sozinho não prova nada: em cena parada o codificador pula
+   * quadros legitimamente, e foi isso que derrubou a calibração até
+   * o piso 540p com o filme pausado.
+   *
+   * Com vários espectadores (malha = uma codificação por pessoa),
+   * quem manda é o pior envio: é ele que o notebook está sofrendo.
    */
   async readSendStats(previous) {
+    const peers = {};
+    let source = null;
+    const localTrackId = this.localStream?.getVideoTracks()[0]?.id;
+
     for (const { pc } of this.peers.values()) {
       const stats = await pc.getStats();
       for (const report of stats.values()) {
+        if (report.type === 'media-source' && report.kind === 'video') {
+          if (localTrackId && report.trackIdentifier !== localTrackId) continue;
+          const candidate = { frames: report.frames ?? 0, at: report.timestamp };
+          if (!source || candidate.frames > source.frames) source = candidate;
+          continue;
+        }
         if (report.type !== 'outbound-rtp' || report.kind !== 'video') continue;
-        const now = report.timestamp;
-        const sample = {
+        peers[report.id] = {
           frames: report.framesEncoded ?? 0,
           bytes: report.bytesSent ?? 0,
           width: report.frameWidth ?? 0,
           height: report.frameHeight ?? 0,
-          at: now,
-        };
-        if (!previous) return { sample, fps: 0, mbps: 0, ...sample };
-        const seconds = Math.max((now - previous.at) / 1000, 0.001);
-        return {
-          sample,
-          fps: Math.max(0, (sample.frames - previous.frames) / seconds),
-          mbps: Math.max(0, ((sample.bytes - previous.bytes) * 8) / seconds / 1e6),
-          width: sample.width,
-          height: sample.height,
+          encodeTime: report.totalEncodeTime ?? 0,
+          limitation: report.qualityLimitationReason ?? 'none',
+          at: report.timestamp,
         };
       }
     }
-    return null; // ninguém assistindo ainda: nada para medir
+
+    const entries = Object.entries(peers);
+    if (!entries.length) return null; // ninguém assistindo: nada para medir
+
+    const sample = { peers, source };
+    const first = entries[0][1];
+    if (!previous) {
+      return {
+        sample, fps: 0, mbps: 0, width: first.width, height: first.height,
+        limitation: first.limitation, sourceFps: null, encodeMs: null,
+      };
+    }
+
+    // Limitação mais grave entre os envios: cpu > bandwidth > other.
+    const rank = { cpu: 3, bandwidth: 2, other: 1, none: 0 };
+    let limitation = 'none';
+    let worst = null;
+    for (const [id, current] of entries) {
+      if ((rank[current.limitation] ?? 0) > (rank[limitation] ?? 0)) {
+        limitation = current.limitation;
+      }
+      const before = previous.peers?.[id];
+      if (!before) continue;
+      const seconds = Math.max((current.at - before.at) / 1000, 0.001);
+      const frames = Math.max(0, current.frames - before.frames);
+      const reading = {
+        fps: frames / seconds,
+        mbps: Math.max(0, ((current.bytes - before.bytes) * 8) / seconds / 1e6),
+        width: current.width,
+        height: current.height,
+        encodeMs: frames > 0
+          ? Math.max(0, ((current.encodeTime - before.encodeTime) * 1000) / frames)
+          : null,
+      };
+      if (!worst || reading.fps < worst.fps) worst = reading;
+    }
+    if (!worst) {
+      return {
+        sample, fps: 0, mbps: 0, width: first.width, height: first.height,
+        limitation, sourceFps: null, encodeMs: null,
+      };
+    }
+
+    let sourceFps = null;
+    if (source && previous.source) {
+      const seconds = Math.max((source.at - previous.source.at) / 1000, 0.001);
+      sourceFps = Math.max(0, (source.frames - previous.source.frames) / seconds);
+    }
+
+    return { sample, ...worst, limitation, sourceFps };
   }
 
   close() {

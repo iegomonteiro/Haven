@@ -594,15 +594,44 @@ function renderQualityInfo(remote = null) {
   if (!someoneStreaming()) { info.hidden = true; return; }
   info.hidden = false;
   if (remote) {
-    info.textContent = remote.width
-      ? `recebendo ${remote.width}×${remote.height} · ${Math.round(remote.fps)} fps · ${remote.label}${remote.locked ? ' (travada)' : ''}`
-      : remote.label;
+    // Pausado/cena parada não é qualidade ruim: dizer isso, em vez de
+    // mostrar "1 fps" como se a transmissão estivesse quebrada.
+    if (remote.paused) {
+      info.textContent = `fonte pausada · ${remote.label}${remote.locked ? ' (travada)' : ''}`;
+    } else if (remote.static) {
+      info.textContent = remote.width
+        ? `cena parada · recebendo ${remote.width}×${remote.height} · ${remote.label}${remote.locked ? ' (travada)' : ''}`
+        : `cena parada · ${remote.label}`;
+    } else {
+      info.textContent = remote.width
+        ? `recebendo ${remote.width}×${remote.height} · ${Math.round(remote.fps)} fps · ${remote.label}${remote.locked ? ' (travada)' : ''}`
+        : remote.label;
+    }
     return;
   }
   const stats = state.lastStats;
-  info.textContent = stats?.width
-    ? `${stats.width}×${stats.height} · ${Math.round(stats.fps)} fps · ${stats.mbps.toFixed(1).replace('.', ',')} Mbps · ${state.quality.describe()}`
-    : state.quality.describe();
+  if (stats?.paused) {
+    info.textContent = `fonte pausada · ${state.quality.describe()}`;
+  } else if (stats?.static) {
+    info.textContent = `cena parada · ${state.quality.describe()}`;
+  } else {
+    info.textContent = stats?.width
+      ? `${stats.width}×${stats.height} · ${Math.round(stats.fps)} fps · ${stats.mbps.toFixed(1).replace('.', ',')} Mbps · ${state.quality.describe()}`
+      : state.quality.describe();
+  }
+}
+
+// A fonte está pausada? Arquivo/link: o próprio vídeo. Guia: a track
+// desligada pelo botão de pause daqui. (Pausar dentro do streaming da
+// outra guia a gente não enxerga — isso aparece como cena parada nos
+// sinais de captura, e a trava trata do mesmo jeito: não desce.)
+function sourcePaused() {
+  if (!isStreamer()) return false;
+  if (state.localSource === 'screen') {
+    const track = state.localStream?.getVideoTracks()[0];
+    return track ? !track.enabled : false;
+  }
+  return video.paused;
 }
 
 function startStatsLoop() {
@@ -615,10 +644,24 @@ function startStatsLoop() {
       return;
     }
     state.lastSample = reading.sample;
-    state.lastStats = reading;
+    const paused = sourcePaused();
+    // Cena parada: fonte entregando quase nada e nenhuma limitação.
+    // O codificador pula quadro porque não há quadro novo — isso não
+    // é travamento e não pode derrubar a calibração (foi o que travou
+    // o filme em 540p com ele pausado).
+    const still = !paused
+      && reading.limitation === 'none'
+      && reading.fps < 5
+      && (reading.sourceFps === null || reading.sourceFps < 5);
+    state.lastStats = { ...reading, paused, static: still };
 
     const before = state.quality.stepIndex;
-    const result = state.quality.feed(reading.fps);
+    const result = state.quality.feed(reading.fps, {
+      limitation: reading.limitation,
+      sourceFps: reading.sourceFps,
+      encodeMs: reading.encodeMs,
+      paused,
+    });
     if (result === 'dropped' && state.quality.stepIndex !== before) {
       await mesh.applyStep(state.quality.step);
     }
@@ -631,6 +674,8 @@ function startStatsLoop() {
       height: reading.height,
       fps: Math.round(reading.fps),
       mbps: Number(reading.mbps.toFixed(1)),
+      paused,
+      static: still,
     });
   }, 1000);
 }

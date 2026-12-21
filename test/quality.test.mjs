@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { QualityLock, STEPS } from '../public/js/quality.js';
 
-function feed(lock, fps, times) {
+function feed(lock, fps, times, signals = null) {
   let result;
-  for (let i = 0; i < times; i += 1) result = lock.feed(fps);
+  for (let i = 0; i < times; i += 1) result = lock.feed(fps, signals);
   return result;
 }
 
@@ -20,7 +20,7 @@ test('filme 24 fps desce de 1080p30 e trava em 1080p24', () => {
 
 test('nunca sobe sozinho depois de travar', () => {
   const lock = new QualityLock();
-  feed(lock, 12, 3); // slideshow: desce rápido
+  feed(lock, 12, 5); // slideshow comprovado: desce um degrau
   const settled = lock.stepIndex;
   feed(lock, 24, 10); // estabiliza e trava
   assert.equal(lock.locked, true);
@@ -54,4 +54,64 @@ test('manual trava no degrau escolhido e ignora leituras', () => {
   feed(lock, 3, 10);
   assert.equal(lock.step.label, '864p24');
   assert.equal(lock.locked, true);
+});
+
+// Regressão do print de 20/12/2026: filme pausado/cena parada marcava
+// 1 fps, a calibração lia como colapso, despencava até 540p24 e
+// travava lá. Fps codificado baixo sem limitação real não desce.
+test('cena parada/pausada não desce degrau nem trava no piso', () => {
+  const lock = new QualityLock();
+  feed(lock, 1, 20, { limitation: 'none', sourceFps: 1 });
+  assert.equal(lock.step.label, '1080p30');
+  assert.equal(lock.locked, false);
+  feed(lock, 0, 10, { limitation: 'none', sourceFps: 0, paused: true });
+  assert.equal(lock.step.label, '1080p30');
+  // A cena volta a andar a 24 fps: trava em degrau alto, sem despencar.
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  assert.ok(lock.stepIndex <= 1, `travou em ${lock.step.label}`);
+});
+
+test('travado, cena parada não destrava; colapso de CPU desce e retrava', () => {
+  const lock = new QualityLock();
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  const settled = lock.stepIndex;
+  feed(lock, 1, 20, { limitation: 'none', sourceFps: 1 }); // pausa longa
+  assert.equal(lock.stepIndex, settled);
+  assert.equal(lock.locked, true);
+  feed(lock, 6, 4, { limitation: 'cpu', sourceFps: 24 }); // colapso real
+  assert.equal(lock.stepIndex, settled + 1);
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+});
+
+test('colapso de CPU desce um degrau por vez, sem pular intermediários', () => {
+  const lock = new QualityLock();
+  const cpu = { limitation: 'cpu', sourceFps: 30 };
+  feed(lock, 10, 4, cpu); // respiro + queda comprovada sustentada
+  assert.equal(lock.step.label, '1080p24'); // não pulou para 864p
+  feed(lock, 10, 3, cpu);
+  assert.equal(lock.step.label, '864p24');
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  assert.equal(lock.step.label, '864p24');
+});
+
+test('piso prático 720p: 540p só com colapso sustentado comprovado', () => {
+  const lock = new QualityLock();
+  const cpu = { limitation: 'cpu', sourceFps: 24 };
+  // Estresse contínuo desce degrau a degrau até o piso prático e trava.
+  feed(lock, 8, 30, cpu);
+  assert.ok(['720p24', '540p24'].includes(lock.step.label));
+  // Sem limitação, nunca chega ao 540p.
+  const calm = new QualityLock();
+  feed(calm, 20, 30, { limitation: 'none', sourceFps: 20 });
+  assert.ok(calm.stepIndex <= 3, `foi para ${calm.step.label}`);
+});
+
+test('fonte entregando e codificador atrás também é estresse', () => {
+  const lock = new QualityLock();
+  feed(lock, 10, 4, { limitation: 'none', sourceFps: 30 });
+  assert.ok(lock.stepIndex >= 1, 'devia ter descido');
 });

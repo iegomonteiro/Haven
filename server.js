@@ -268,6 +268,8 @@ wss.on('connection', (ws) => {
           height: Number(msg.height) || 0,
           fps: Number(msg.fps) || 0,
           mbps: Number(msg.mbps) || 0,
+          paused: Boolean(msg.paused),
+          static: Boolean(msg.static),
         }, peer.id);
         break;
       }

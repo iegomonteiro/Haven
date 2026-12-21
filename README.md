@@ -29,8 +29,14 @@ A porta vem de `PORT`.
   mesmo forjado. Quem assiste controla só o próprio aparelho
   (volume, mudo, tela cheia, chat, voz, reações).
 - **Qualidade travada**: calibra a partir de 1080p medindo o fps real
-  codificado, desce degraus enquanto não estabiliza e trava no melhor
-  ponto estável — nunca sobe sozinho durante a transmissão. Degraus:
+  codificado e trava no melhor ponto estável — nunca sobe sozinho
+  durante a transmissão. Fps baixo sozinho não derruba degrau: em
+  cena parada/filme pausado o codificador pula quadros legitimamente,
+  então a descida exige limitação real comprovada (CPU/banda
+  reportada pelo navegador, tempo de codificação alto ou fonte
+  entregando quadros que o codificador não acompanha). Piso prático
+  da calibração automática é 720p24; 540p24 só em colapso sustentado
+  comprovado. Degraus:
   1080p30/8 Mbps → 1080p24/7 → 864p24/5,5 → 720p24/4,5 → 540p24/2,5.
 - **Tela cheia no iPhone** com modo imersivo próprio (safe-area,
   vídeo inteiro sem cortar legenda); onde o navegador permite,
