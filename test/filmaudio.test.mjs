@@ -38,6 +38,8 @@ function fakeCtx() {
       return source;
     },
     async decodeAudioData() { return { duration: SEGMENT_SECONDS }; },
+    createGain() { return { gain: { value: 1 }, connect() {} }; },
+    createMediaStreamDestination() { return { stream: { fake: true } }; },
     async suspend() { this.state = 'suspended'; },
     async resume() { this.state = 'running'; },
     async close() { this.state = 'closed'; },
@@ -189,4 +191,156 @@ test('seek para trecho não decodificado avisa preparando e depois pronto', () =
   assert.equal(live(engine).length, 3);
   engine.detach();
   assert.ok(Array.isArray(statuses));
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('trecho que falha uma vez não cala o filme: tenta de novo sozinho', async () => {
+  const { engine, statuses } = makeEngine();
+  engine.retryBaseMs = 1;
+  let calls = 0;
+  engine.ffmpeg = {
+    async exec() { calls += 1; return calls === 1 ? 1 : 0; },
+    async readFile() { return new Uint8Array([1]); },
+    async deleteFile() {},
+  };
+  engine.start(); // trecho atual (24) falha na primeira
+  await sleep(80);
+  assert.ok(statuses.includes('recovering'));
+  assert.ok(live(engine).length > 0, 'áudio voltou sem reiniciar transmissão');
+  assert.equal(engine.recovering, false);
+  assert.ok(statuses.includes('ready'));
+  engine.detach();
+});
+
+test('falhas repetidas reiniciam o decodificador e o áudio volta', async () => {
+  const { engine } = makeEngine();
+  engine.retryBaseMs = 1;
+  let terminated = 0;
+  let calls = 0;
+  engine.FFmpegClass = class {
+    async load() {}
+    async mount() {}
+    async createDir() {}
+    async unmount() {}
+    terminate() { terminated += 1; }
+    async exec(args) {
+      // O trecho atual falha três vezes seguidas; os outros vão.
+      if (args[1] === '24') { calls += 1; return calls <= 3 ? 1 : 0; }
+      return 0;
+    }
+    async readFile() { return new Uint8Array([1]); }
+    async deleteFile() {}
+  };
+  engine.coreUrls = { coreURL: 'x', wasmURL: 'y' };
+  engine.ffmpeg = new engine.FFmpegClass();
+  engine.start();
+  await sleep(200);
+  const liveCount = live(engine).length;
+  engine.detach();
+  assert.ok(terminated >= 1, 'decodificador foi reiniciado');
+  assert.ok(liveCount > 0);
+});
+
+test('decodificação travada estoura o prazo, reinicia e volta', async () => {
+  const { engine } = makeEngine();
+  engine.retryBaseMs = 1;
+  engine.extractTimeoutMs = 20;
+  let terminated = 0;
+  let calls = 0;
+  engine.FFmpegClass = class {
+    async load() {}
+    async mount() {}
+    async createDir() {}
+    async unmount() {}
+    terminate() { terminated += 1; }
+    exec() {
+      calls += 1;
+      // Primeira chamada trava para sempre (worker morto).
+      return calls === 1 ? new Promise(() => {}) : Promise.resolve(0);
+    }
+    async readFile() { return new Uint8Array([1]); }
+    async deleteFile() {}
+  };
+  engine.coreUrls = { coreURL: 'x', wasmURL: 'y' };
+  engine.ffmpeg = new engine.FFmpegClass();
+  engine.start();
+  await sleep(200);
+  assert.ok(terminated >= 1);
+  assert.ok(live(engine).length > 0, 'áudio voltou sem encerrar a transmissão');
+  engine.detach();
+});
+
+test('contexto suspenso com vídeo andando é retomado pelo pump', async () => {
+  const { video, engine } = makeEngine();
+  cache(engine, [24, 48, 72]);
+  engine.start();
+  assert.equal(live(engine).length, 3);
+  // Navegador suspendeu o contexto no meio do filme.
+  engine.ctx.state = 'suspended';
+  video.currentTime = 31;
+  engine.pump();
+  await sleep(10);
+  assert.equal(engine.ctx.state, 'running');
+  engine.detach();
+});
+
+test('waiting suspende, mas vídeo andando de novo retoma sozinho', async () => {
+  const { video, engine } = makeEngine();
+  cache(engine, [24, 48, 72]);
+  engine.start();
+  video.dispatchEvent(new Event('waiting'));
+  await sleep(10);
+  assert.equal(engine.ctx.state, 'suspended');
+  // Vídeo destravou sem evento playing: pump percebe e retoma.
+  video.currentTime = 32;
+  engine.pump(); // registra o avanço
+  video.currentTime = 33;
+  engine.pump();
+  await sleep(10);
+  assert.equal(engine.ctx.state, 'running');
+  engine.detach();
+});
+
+test('contexto que não retoma é recriado e faixa nova é entregue', async () => {
+  const { video, engine } = makeEngine();
+  cache(engine, [24, 48, 72]);
+  const delivered = [];
+  engine.onStream = (stream) => delivered.push(stream);
+  const fresh = fakeCtx();
+  engine.createContext = () => {
+    engine.ctx = fresh;
+    engine.streamGain = fresh.createGain();
+    engine.localGain = fresh.createGain();
+    engine.streamDest = fresh.createMediaStreamDestination();
+  };
+  engine.ffmpeg = {
+    async exec() { return 0; },
+    async readFile() { return new Uint8Array([1]); },
+    async deleteFile() {},
+  };
+  engine.start();
+  engine.ctx.state = 'suspended';
+  engine.ctx.resume = async () => {}; // retomar não adianta
+  for (let i = 0; i < 6; i += 1) {
+    engine.lastResumeAt = 0;
+    video.currentTime = 31 + i * 0.1;
+    engine.pump();
+  }
+  await sleep(10);
+  assert.equal(engine.ctx, fresh);
+  assert.equal(delivered.length, 1);
+  assert.ok(live(engine).length > 0, 'trechos reagendados no contexto novo');
+  engine.detach();
+});
+
+test('trecho que termina preenche o próximo sem esperar o relógio', () => {
+  const { engine } = makeEngine();
+  cache(engine, [24, 48, 72]);
+  engine.start();
+  const first = live(engine)[0];
+  const before = engine.ctx.sources.length;
+  first.onended(); // trecho acabou (buffer curto, por exemplo)
+  assert.ok(engine.ctx.sources.length > before, 'reagendou na hora');
+  engine.detach();
 });

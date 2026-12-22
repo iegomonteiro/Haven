@@ -581,6 +581,10 @@ function filmAudioStatus(status, percent) {
       : 'Preparando o áudio em português…';
   } else if (status === 'preparing') {
     note.textContent = 'Preparando o áudio em português…';
+  } else if (status === 'recovering') {
+    // Recuperação automática do áudio decodificado: ele volta
+    // sozinho em segundos, sem encerrar a transmissão.
+    note.textContent = 'O áudio falhou um instante — recuperando sozinho, sem encerrar a transmissão.';
   } else if (status === 'ready') {
     note.textContent = SELECTOR_NOTES.decoded;
   } else if (status === 'error') {
@@ -628,7 +632,17 @@ async function applyAudioTrack(selected, capturedAudio = 1) {
   }
   video.muted = true; // faixa padrão cala; quem fala é a decodificada
   if (!state.filmAudio) {
-    state.filmAudio = new FilmAudioEngine({ video, onStatus: filmAudioStatus });
+    state.filmAudio = new FilmAudioEngine({
+      video,
+      onStatus: filmAudioStatus,
+      // Contexto de áudio recriado na recuperação: faixa nova para
+      // quem assiste, sem derrubar sala nem vídeo.
+      onStream: (stream) => {
+        if (state.audioMode === 'decoded' && state.localStream) {
+          swapFilmAudioTrack(stream.getAudioTracks()[0]);
+        }
+      },
+    });
   }
   const engine = state.filmAudio;
   const wasDecoded = state.audioMode === 'decoded';

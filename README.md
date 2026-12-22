@@ -56,7 +56,10 @@ A porta vem de `PORT`.
   FFmpeg.wasm no aparelho de quem transmite, arquivo montado sem
   upload) e agenda sincronizado com o vídeo, que segue intacto.
   Pausar congela os dois relógios; buscar ou trocar de faixa
-  ressincroniza sem derrubar a sala. O núcleo do decodificador
+  ressincroniza sem derrubar a sala. Falha de trecho, decodificador
+  travado ou contexto de áudio suspenso se recuperam sozinhos em
+  segundos (nova tentativa, worker reiniciado, contexto retomado ou
+  recriado) — sem encerrar a transmissão para o áudio voltar. O núcleo do decodificador
   (~31 MB) baixa uma vez, só quando um arquivo precisa dele, e fica
   em cache do navegador. A biblioteca `@ffmpeg/ffmpeg` (MIT) vai
   embutida em `public/vendor/ffmpeg/`.
