@@ -31,15 +31,18 @@
 //
 // Cada degrau tem bitrate folgado: o custo de CPU está na resolução e
 // no fps codificados, não no bitrate. Degrau intermediário com bitrate
-// generoso entrega imagem boa pelo mesmo esforço.
+// generoso entrega imagem boa pelo mesmo esforço. Rede doméstica tem
+// folga para isso (720p24 a 6 Mbps por espectador); se a banda
+// apertar de verdade, a limitação reportada faz a trava descer degrau
+// — bitrate alto não vira travamento silencioso.
 
 export const STEPS = [
-  { label: '1080p30', width: 1920, height: 1080, fps: 30, bitrate: 8_000_000, scale: 1 },
-  { label: '1080p24', width: 1920, height: 1080, fps: 24, bitrate: 7_000_000, scale: 1 },
-  { label: '864p24', width: 1536, height: 864, fps: 24, bitrate: 5_500_000, scale: 1.25 },
-  { label: '720p24', width: 1280, height: 720, fps: 24, bitrate: 4_500_000, scale: 1.5 },
-  { label: '640p24', width: 1138, height: 640, fps: 24, bitrate: 3_200_000, scale: 1.69 },
-  { label: '540p24', width: 960, height: 540, fps: 24, bitrate: 2_500_000, scale: 2 },
+  { label: '1080p30', width: 1920, height: 1080, fps: 30, bitrate: 10_000_000, scale: 1 },
+  { label: '1080p24', width: 1920, height: 1080, fps: 24, bitrate: 10_000_000, scale: 1 },
+  { label: '864p24', width: 1536, height: 864, fps: 24, bitrate: 7_500_000, scale: 1.25 },
+  { label: '720p24', width: 1280, height: 720, fps: 24, bitrate: 6_000_000, scale: 1.5 },
+  { label: '640p24', width: 1138, height: 640, fps: 24, bitrate: 4_800_000, scale: 1.69 },
+  { label: '540p24', width: 960, height: 540, fps: 24, bitrate: 3_600_000, scale: 2 },
 ];
 
 // Último degrau da calibração automática. Abaixo dele (540p24) só em

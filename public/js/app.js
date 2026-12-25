@@ -584,10 +584,13 @@ async function startStreaming(source, stream, title) {
   // Som do filme sem processamento de voz (ver audio.js): trilha,
   // efeitos e fundo inteiros, não só as vozes.
   for (const track of stream.getAudioTracks()) tuneFilmAudioTrack(track);
-  // Filme é movimento: o codificador prioriza fluidez, não nitidez
-  // de quadro parado (o contrário é 'detail', para texto/tela).
+  // Filme a 24 fps pede nitidez, não fluidez extra: 'motion' fazia
+  // o codificador sacrificar resolução para segurar quadro, e a
+  // imagem chegava lavada no iPhone. 'detail' preserva os pixels do
+  // degrau; se o notebook não sustentar, quem desce é a trava de
+  // qualidade, medindo o fps real (ver rtc.js/quality.js).
   for (const track of stream.getVideoTracks()) {
-    try { track.contentHint = 'motion'; } catch { /* navegador antigo */ }
+    try { track.contentHint = 'detail'; } catch { /* navegador antigo */ }
   }
   state.localStream = stream;
   state.localSource = source;
@@ -639,13 +642,16 @@ $('btn-stop').addEventListener('click', stopStreaming);
 
 $('share-screen').addEventListener('click', async () => {
   try {
-    // Pede a guia do navegador, já em tamanho de filme: capturar
-    // 1080p30 para depois reduzir é trabalho jogado fora no
-    // notebook fraco — e janela menor também faz o streaming
-    // entregar uma rendition mais leve para decodificar.
+    // Captura a guia em 1080p: era o teto escondido da imagem.
+    // Pedindo 1280×720, o streaming entregava rendition 720p (ou
+    // menos) e nenhum bitrate recuperava o detalhe que nunca veio.
+    // Capturar maior e deixar o codificador reduzir para o degrau
+    // (864p/720p) entrega imagem mais nítida que capturar já no
+    // degrau — a redução acontece com todos os pixels da fonte.
+    // Fps de filme: 24 ideal, sem capturar 60 para jogar fora.
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: {
-        width: { ideal: 1280, max: 1600 }, height: { ideal: 720, max: 900 },
+        width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 },
         frameRate: { ideal: 24, max: 30 },
         displaySurface: 'browser',
       },

@@ -188,7 +188,18 @@ export class RtcMesh {
     try {
       const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
       const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs ?? [];
-      const h264 = codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
+      // Dentro do H.264, perfil alto primeiro: High (64) comprime bem
+      // melhor que Main (4d) e Baseline (42) no mesmo bitrate — é
+      // nitidez de graça, e o iPhone decodifica High por hardware.
+      // Sem ordenar, o navegador podia negociar Baseline e a imagem
+      // saía lavada mesmo com bitrate folgado.
+      const profileRank = (codec) => {
+        const id = /profile-level-id=([0-9a-f]{2})/i.exec(codec.sdpFmtpLine ?? '')?.[1]?.toLowerCase();
+        return { 64: 3, '4d': 2, 42: 1 }[id] ?? 0;
+      };
+      const h264 = codecs
+        .filter((c) => c.mimeType.toLowerCase() === 'video/h264')
+        .sort((a, b) => profileRank(b) - profileRank(a));
       const rest = codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264');
       if (transceiver?.setCodecPreferences && h264.length) {
         transceiver.setCodecPreferences([...h264, ...rest]);
@@ -231,6 +242,11 @@ export class RtcMesh {
         const params = sender.getParameters();
         if (!params.encodings?.length) params.encodings = [{}];
         params.encodings[0].maxBitrate = step.bitrate;
+        // Piso de bitrate: sem ele o codificador despenca o bitrate
+        // em cena parada e demora a voltar quando o movimento chega
+        // — os primeiros segundos da cena de ação saem borrados.
+        // 60% do teto mantém o cano quente sem gastar à toa.
+        params.encodings[0].minBitrate = Math.round(step.bitrate * 0.6);
         params.encodings[0].maxFramerate = step.fps;
         // Escala calculada da fonte real, não de um 1080p presumido:
         // guia menor que o degrau não é ampliada, arquivo 4K desce
@@ -246,12 +262,17 @@ export class RtcMesh {
           : step.scale > 1 && !settings.width ? step.scale : 1;
         params.encodings[0].priority = 'high';
         params.encodings[0].networkPriority = 'high';
-        // Fps estável acima de resolução: 'maintain-resolution'
-        // segurava os pixels e sacrificava os quadros — era o filme
-        // a 12/6 fps em cena de movimento. Com 'maintain-framerate'
-        // o navegador alivia a resolução antes de dropar quadro, e
-        // a trava continua decidindo o degrau pelo fps medido.
-        params.degradationPreference = 'maintain-framerate';
+        // Resolução do degrau é sagrada: quem decide descer é a
+        // trava (quality.js), medindo o fps real — não o navegador
+        // em silêncio. 'maintain-framerate' fazia o codificador
+        // encolher a resolução por conta própria para segurar os
+        // 24 fps, e o espectador recebia imagem menor e borrada sem
+        // o indicador mostrar (print do Disney+ em 25/12/2026).
+        // Filme já roda a 24 fps: acima disso fps não vale pixel.
+        // Se o notebook não sustentar o degrau, o fps cai, a trava
+        // enxerga em 2–4 s e desce um degrau de verdade, com
+        // bitrate folgado — 720p nítido ganha de 1080p lavado.
+        params.degradationPreference = 'maintain-resolution';
         jobs.push(sender.setParameters(params).catch(() => {}));
       }
     }
