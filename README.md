@@ -40,7 +40,12 @@ A porta vem de `PORT`.
   1080p30/8 Mbps → 1080p24/7 → 864p24/5,5 → 720p24/4,5 → 540p24/2,5.
 - **Tela cheia no iPhone** com modo imersivo próprio (safe-area,
   vídeo inteiro sem cortar legenda); onde o navegador permite,
-  usa a tela cheia nativa com trava de rotação.
+  usa a tela cheia nativa com trava de rotação. O espectador tem
+  **Ajustar / Preencher**: filme 2.39:1 dentro da guia 16:9 chega
+  com barras pretas gravadas no quadro; Preencher dá zoom no
+  próprio aparelho (barras detectadas no vídeo recebido, ajuste
+  fino +/−) até preencher a tela, sem tocar na transmissão. Se a
+  legenda estiver queimada na barra, Ajustar volta num toque.
 - **Áudio do filme como música, não como chamada**: captura sem
   cancelamento de eco, supressão de ruído nem ganho automático
   (isso destacava as vozes e comia trilha/fundo), Opus estéreo a

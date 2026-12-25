@@ -37,6 +37,8 @@
 #room[data-role="espectador"] #seek-wrap,
 #room[data-role="transmitindo"] #source-actions,
 #room[data-role="transmitindo"] #viewer-note,
+#room[data-role="transmitindo"] #btn-display,
+#room[data-role="transmitindo"] .ctl-zoom,
 #room[data-role="livre"] #controls,
 #room[data-role="livre"] #quality-panel,
 #room[data-role="livre"] #audio-panel,
@@ -208,10 +210,17 @@ input[type="text"]:focus { border-color: var(--amber); }
 }
 .stage video {
   width: 100%; height: 100%;
-  object-fit: contain; /* nunca corta legenda */
+  object-fit: contain; /* Ajustar: quadro inteiro, nunca corta legenda */
   background: #000;
   display: block;
+  transform-origin: center center;
+  transition: transform 0.25s ease;
 }
+/* Preencher: zoom calculado em display.js corta as barras pretas
+   gravadas no quadro (filme 2.39:1 dentro da guia 16:9). */
+.ctl-display { font-size: 0.88rem; font-weight: 700; white-space: nowrap; }
+.ctl-display[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); }
+.ctl-zoom { min-width: 44px; padding: 8px 10px; font-weight: 700; }
 
 .stage-empty {
   position: absolute; inset: 0;
@@ -432,6 +441,7 @@ input[type="text"]:focus { border-color: var(--amber); }
 @media (prefers-reduced-motion: reduce) {
   .reaction-float { animation-duration: 0.01s; }
   .btn { transition: none; }
+  .stage video { transition: none; }
 }
 
 /* ---------------- páginas separadas: home x sala ----------------

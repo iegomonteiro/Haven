@@ -18,6 +18,7 @@ import { probeFileTracks } from './container.js';
 import { FilmAudioEngine } from './filmaudio.js';
 import { initProfileForm, loadProfile } from './profile.js';
 import { avatarUrl } from './account.js';
+import { assumedBars, detectBars, fillTransform, mergeBarSamples } from './display.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -46,6 +47,16 @@ const state = {
   statsTimer: null,
   lastSample: null,
   controlsTimer: null,
+  // Exibição do espectador: 'ajustar' (quadro inteiro) ou
+  // 'preencher' (zoom corta as barras pretas do filme). Guardado
+  // no aparelho; não muda nada para quem transmite.
+  displayMode: localStorage.getItem('haven.displayMode') === 'preencher' ? 'preencher' : 'ajustar',
+  displayZoom: Math.min(1.15, Math.max(0.9, Number(localStorage.getItem('haven.displayZoom')) || 1)),
+  displayBars: null, // barras detectadas no vídeo recebido
+  displaySamples: [],
+  displayStreamId: null,
+  displayTimer: null,
+  displayToastShown: false,
   roomName: '',
   poll: null,
 };
@@ -412,6 +423,7 @@ function renderStage() {
     $('stream-info').textContent = '';
     $('quality-panel').hidden = true;
     $('audio-panel').hidden = true;
+    applyDisplayMode();
     return;
   }
 
@@ -428,6 +440,7 @@ function renderStage() {
   $('viewer-note').hidden = mine;
   $('quality-panel').hidden = !mine;
   $('audio-panel').hidden = !(mine && state.localSource !== 'screen');
+  applyDisplayMode();
   renderPlayback();
   showControls();
 }
@@ -460,6 +473,111 @@ function showControls() {
 }
 $('stage').addEventListener('pointermove', showControls);
 $('stage').addEventListener('touchstart', showControls, { passive: true });
+
+// -------------------------------------------------- exibição (espectador)
+// Ajustar mostra o quadro inteiro. Preencher dá zoom até cortar as
+// barras pretas gravadas no quadro (filme 2.39:1 na guia 16:9) e
+// preencher a tela do iPhone. É só CSS no aparelho de quem assiste.
+function applyDisplayMode() {
+  const mine = isStreamer();
+  const filling = !mine && someoneStreaming() && state.displayMode === 'preencher';
+  const button = $('btn-display');
+  button.hidden = mine || !someoneStreaming();
+  button.textContent = state.displayMode === 'preencher' ? 'Ajustar' : 'Preencher';
+  button.title = state.displayMode === 'preencher'
+    ? 'Mostrar o quadro inteiro, com as barras'
+    : 'Preencher a tela cortando as barras pretas';
+  button.setAttribute('aria-pressed', String(state.displayMode === 'preencher'));
+  $('btn-zoom-out').hidden = !filling;
+  $('btn-zoom-in').hidden = !filling;
+
+  if (!filling) {
+    video.style.transform = '';
+    stopBarDetection();
+    return;
+  }
+  const stage = $('stage');
+  const bars = state.displayBars ?? assumedBars(video.videoWidth, video.videoHeight);
+  const result = fillTransform({
+    stageWidth: stage.clientWidth,
+    stageHeight: stage.clientHeight,
+    videoWidth: video.videoWidth,
+    videoHeight: video.videoHeight,
+    bars,
+    adjust: state.displayZoom,
+  });
+  video.style.transform = result?.css ?? '';
+  startBarDetection();
+}
+
+// Amostra as bordas do vídeo recebido num canvas pequeno para achar
+// as barras de verdade (cada filme tem a sua). Barato: 160×90, 1×/s,
+// só enquanto o modo Preencher está ligado no espectador.
+function sampleBars() {
+  if (!video.videoWidth || video.readyState < 2) return;
+  try {
+    const canvas = sampleBars.canvas ??= document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = Math.max(8, Math.round(160 * video.videoHeight / video.videoWidth));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    state.displaySamples.push(detectBars(data, canvas.width, canvas.height));
+    if (state.displaySamples.length > 10) state.displaySamples.shift();
+    if (state.displaySamples.length >= 3) {
+      const merged = mergeBarSamples(state.displaySamples);
+      const changed = JSON.stringify(merged) !== JSON.stringify(state.displayBars);
+      state.displayBars = merged;
+      if (changed) applyDisplayMode();
+    }
+  } catch {
+    // Canvas bloqueado: fica o zoom assumido 2.39:1, com ajuste +/-.
+    stopBarDetection();
+  }
+}
+
+function startBarDetection() {
+  const streamId = state.stream?.streamId ?? null;
+  if (state.displayStreamId !== streamId) {
+    state.displayStreamId = streamId;
+    state.displaySamples = [];
+    state.displayBars = null;
+  }
+  if (state.displayTimer) return;
+  state.displayTimer = setInterval(sampleBars, 1000);
+  sampleBars();
+}
+
+function stopBarDetection() {
+  clearInterval(state.displayTimer);
+  state.displayTimer = null;
+}
+
+$('btn-display').addEventListener('click', () => {
+  state.displayMode = state.displayMode === 'preencher' ? 'ajustar' : 'preencher';
+  localStorage.setItem('haven.displayMode', state.displayMode);
+  applyDisplayMode();
+  showControls();
+  if (state.displayMode === 'preencher' && !state.displayToastShown) {
+    state.displayToastShown = true;
+    toast('Preenchendo a tela. Se a legenda ficar cortada, toca em Ajustar.');
+  }
+});
+for (const [id, delta] of [['btn-zoom-out', -0.03], ['btn-zoom-in', 0.03]]) {
+  $(id).addEventListener('click', () => {
+    state.displayZoom = Math.min(1.15, Math.max(0.9,
+      Math.round((state.displayZoom + delta) * 100) / 100));
+    localStorage.setItem('haven.displayZoom', String(state.displayZoom));
+    applyDisplayMode();
+    showControls();
+  });
+}
+// Girar o iPhone, entrar/sair da tela cheia ou o quadro mudar de
+// tamanho recalcula o zoom na hora.
+window.addEventListener('resize', applyDisplayMode);
+window.addEventListener('orientationchange', () => setTimeout(applyDisplayMode, 60));
+video.addEventListener('resize', applyDisplayMode);
+video.addEventListener('loadedmetadata', applyDisplayMode);
 
 // ------------------------------------------------------------ transmitir
 async function startStreaming(source, stream, title) {
@@ -858,6 +976,7 @@ $('btn-fullscreen').addEventListener('click', async () => {
   if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
 
   stage.classList.add('immersive');
+  applyDisplayMode();
   showControls();
   try {
     await stage.requestFullscreen?.();
@@ -867,11 +986,13 @@ $('btn-fullscreen').addEventListener('click', async () => {
 
 function exitImmersive() {
   $('stage').classList.remove('immersive');
+  applyDisplayMode();
   $('controls').classList.remove('idle');
   screen.orientation?.unlock?.();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 document.addEventListener('fullscreenchange', () => {
+  applyDisplayMode();
   if (!document.fullscreenElement && $('stage').classList.contains('immersive')
       && matchMedia('(pointer: fine)').matches) {
     $('stage').classList.remove('immersive');
