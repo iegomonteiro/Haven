@@ -113,3 +113,27 @@ test('botão só do espectador, preferência guardada no aparelho', () => {
   // Controles continuam sumindo sozinhos no imersivo.
   assert.match(app, /controlsTimer = setTimeout\(\(\) => controls\.classList\.add\('idle'\), 3200\)/);
 });
+
+// Tela preta do reprodutor de mídia (26/12/2026): janela capturada
+// preta tem que ser detectada e avisada; cena escura de filme, não.
+import { isBlackFrame } from '../public/js/display.js';
+
+test('quadro todo preto é captura morta; cena escura não', () => {
+  const black = new Uint8ClampedArray(64 * 36 * 4).fill(0);
+  assert.equal(isBlackFrame(black), true);
+  const darkScene = new Uint8ClampedArray(64 * 36 * 4);
+  for (let i = 0; i < darkScene.length; i += 4) {
+    darkScene[i] = 30; darkScene[i + 1] = 25; darkScene[i + 2] = 40; darkScene[i + 3] = 255;
+  }
+  assert.equal(isBlackFrame(darkScene), false);
+  // Letterbox com filme no meio: longe de 98,5% preto.
+  assert.equal(isBlackFrame(frame(160, 90, 12, 12)), false);
+  assert.equal(isBlackFrame(new Uint8ClampedArray(0)), false);
+});
+
+test('fiação: vigia de tela preta e troca de superfície', () => {
+  assert.match(app, /watchBlackCapture\(stream, surface\)/);
+  assert.match(app, /surfaceSwitching: 'include'/);
+  assert.match(app, /janela do reprodutor está vindo preta/);
+  assert.match(app, /Transmitir um arquivo/);
+});

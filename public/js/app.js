@@ -18,7 +18,7 @@ import { probeFileTracks } from './container.js';
 import { FilmAudioEngine } from './filmaudio.js';
 import { initProfileForm, loadProfile } from './profile.js';
 import { avatarUrl } from './account.js';
-import { assumedBars, detectBars, fillTransform, mergeBarSamples } from './display.js';
+import { assumedBars, detectBars, fillTransform, isBlackFrame, mergeBarSamples } from './display.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -59,6 +59,8 @@ const state = {
   displayToastShown: false,
   roomName: '',
   poll: null,
+  systemAudioGuard: null, // abaixa o som do sistema quando alguém fala
+  blackWatchTimer: null, // vigia captura preta (reprodutor de mídia)
 };
 
 const isStreamer = () => state.streamerId && state.streamerId === state.selfId;
@@ -619,6 +621,7 @@ function stopStreaming() {
   if (!state.localStream && !isStreamer()) return;
   send({ type: 'stop-stream' });
   stopStatsLoop();
+  stopScreenGuards();
   mesh.setLocalStream(null);
   for (const track of state.localStream?.getTracks() ?? []) track.stop();
   state.localStream = null;
@@ -640,6 +643,102 @@ function stopStreaming() {
 
 $('btn-stop').addEventListener('click', stopStreaming);
 
+// ------------------------------------------- tela do reprodutor/eco
+// Dois problemas do compartilhamento de janela/tela inteira:
+// 1) Reprodutor de mídia (VLC, reprodutor do Windows) com aceleração
+//    de hardware desenha numa superfície que a captura de JANELA não
+//    enxerga: quem assiste recebe tela preta. Compartilhar a TELA
+//    INTEIRA costuma enxergar; se nem assim, "Transmitir um arquivo"
+//    pula o reprodutor e é o caminho leve no notebook fraco.
+// 2) Áudio de janela não existe no navegador: ao compartilhar tela
+//    inteira/janela, o som capturado é o do SISTEMA inteiro —
+//    incluindo a voz da sala saindo nas caixas do notebook, que
+//    volta para todo mundo em eco. Não dá para separar o filme das
+//    vozes dentro dessa mistura; o que dá é abaixar a faixa
+//    transmitida enquanto alguém da sala fala (a voz segue limpa
+//    pela faixa de voz separada) e voltar ao volume cheio depois.
+//    Na guia (Disney+ etc.) o áudio é só da guia: nada disso entra.
+function stopScreenGuards() {
+  clearInterval(state.blackWatchTimer);
+  state.blackWatchTimer = null;
+  const guard = state.systemAudioGuard;
+  if (guard) {
+    clearInterval(guard.timer);
+    try { guard.source.disconnect(); } catch { /* já desconectado */ }
+    try { guard.original.stop(); } catch { /* já parado */ }
+    guard.ctx.close().catch(() => {});
+    state.systemAudioGuard = null;
+  }
+}
+
+function guardSystemAudio(stream) {
+  const track = stream.getAudioTracks()[0];
+  if (!track) return false;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+    const source = ctx.createMediaStreamSource(new MediaStream([track]));
+    const gain = ctx.createGain();
+    const dest = ctx.createMediaStreamDestination();
+    source.connect(gain);
+    gain.connect(dest);
+    const processed = dest.stream.getAudioTracks()[0];
+    stream.removeTrack(track);
+    stream.addTrack(processed);
+    let ducked = false;
+    const timer = setInterval(() => {
+      // Alguém (que não eu) falando na sala: a voz dela está dentro
+      // do som do sistema capturado. Abaixa a transmissão até ela
+      // parar; a conversa segue pela faixa de voz, sem eco.
+      const someoneTalking = [...state.speaking].some((id) => id !== state.selfId);
+      if (someoneTalking === ducked) return;
+      ducked = someoneTalking;
+      gain.gain.setTargetAtTime(ducked ? 0.03 : 1, ctx.currentTime, ducked ? 0.03 : 0.3);
+    }, 140);
+    state.systemAudioGuard = { ctx, source, gain, original: track, timer };
+    return true;
+  } catch {
+    return false; // sem processamento: segue a faixa original
+  }
+}
+
+function watchBlackCapture(stream, surface) {
+  clearInterval(state.blackWatchTimer);
+  let streak = 0;
+  let samples = 0;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 36;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  state.blackWatchTimer = setInterval(() => {
+    if (state.localStream !== stream || !isStreamer()) {
+      clearInterval(state.blackWatchTimer);
+      state.blackWatchTimer = null;
+      return;
+    }
+    samples += 1;
+    if (samples > 25) { // passou do começo sem preto: para de vigiar
+      clearInterval(state.blackWatchTimer);
+      state.blackWatchTimer = null;
+      return;
+    }
+    if (!video.videoWidth || video.readyState < 2) return;
+    try {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      streak = isBlackFrame(data) ? streak + 1 : 0;
+    } catch {
+      streak = 0; // canvas bloqueado: não inventa diagnóstico
+    }
+    if (streak >= 4) {
+      clearInterval(state.blackWatchTimer);
+      state.blackWatchTimer = null;
+      toast(surface === 'window'
+        ? 'A janela do reprodutor está vindo preta para a sala. Compartilha a tela inteira, ou usa "Transmitir um arquivo".'
+        : 'A captura está vindo preta para a sala. Se for reprodutor de mídia, usa "Transmitir um arquivo" — é direto e mais leve.');
+    }
+  }, 1000);
+}
+
 $('share-screen').addEventListener('click', async () => {
   try {
     // Captura a guia em 1080p: era o teto escondido da imagem.
@@ -656,11 +755,28 @@ $('share-screen').addEventListener('click', async () => {
         displaySurface: 'browser',
       },
       audio: FILM_AUDIO_CONSTRAINTS,
+      // Deixa trocar a superfície sem recomeçar (janela preta ->
+      // tela inteira no botão do navegador) e oferece o som do
+      // sistema ao compartilhar a tela do reprodutor de mídia.
+      surfaceSwitching: 'include',
+      selfBrowserSurface: 'exclude',
+      monitorTypeSurfaces: 'include',
+      systemAudio: 'include',
     });
     video.srcObject = stream;
     video.muted = true; // prévia sem eco; o áudio vai para quem assiste
     await video.play().catch(() => {});
+    const surface = stream.getVideoTracks()[0]?.getSettings?.().displaySurface;
+    if (!stream.getAudioTracks().length) {
+      toast('A captura veio sem som. Compartilha de novo marcando o áudio da guia/tela.');
+    } else if (surface && surface !== 'browser' && guardSystemAudio(stream)) {
+      // Tela inteira/janela: o som é o do sistema, com a voz da
+      // sala dentro. A guarda abaixa a transmissão quando alguém
+      // fala, para a voz não voltar em eco (ver guardSystemAudio).
+      toast('Som da tela inteira: o filme abaixa sozinho quando alguém falar, para a voz não voltar em eco.');
+    }
     await startStreaming('screen', stream, 'Guia / tela');
+    watchBlackCapture(stream, surface);
   } catch {
     toast('Não consegui capturar a guia. Se o streaming tiver proteção, o navegador pode entregar a guia preta.');
   }

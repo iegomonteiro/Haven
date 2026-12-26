@@ -129,3 +129,22 @@ export function mergeBarSamples(samples) {
   }
   return merged;
 }
+
+/**
+ * Quadro praticamente todo preto? Reprodutor de mídia com aceleração
+ * de hardware (VLC, reprodutor do Windows) desenha o filme numa
+ * superfície que a captura de janela não enxerga: quem transmite vê
+ * o filme, quem assiste recebe preto. Detectar na prévia permite
+ * avisar na hora, em vez de a sala descobrir assistindo ao nada.
+ * Cena escura de filme não é 98,5% preto puro; captura morta é.
+ */
+export function isBlackFrame(data, threshold = 0.985) {
+  if (!data?.length) return false;
+  let black = 0;
+  let pixels = 0;
+  for (let i = 0; i + 2 < data.length; i += 16) { // amostra 1 a cada 4 pixels
+    pixels += 1;
+    if (data[i] < 16 && data[i + 1] < 16 && data[i + 2] < 16) black += 1;
+  }
+  return pixels > 0 && black / pixels >= threshold;
+}
