@@ -51,7 +51,7 @@ test('faixa de vídeo remota é o filme, mesmo antes do anúncio', () => {
 });
 
 test('espectador nasce mudo para o iOS tocar, desmuta no play', () => {
-  assert.match(room, /<video id="stage-video" autoplay muted playsinline webkit-playsinline>/);
+  assert.match(room, /<video id="stage-video" autoplay muted playsinline webkit-playsinline[^>]*hidden>/);
   assert.match(app, /video\.muted = true;\s*\n\s*video\.play\(\)/);
 });
 

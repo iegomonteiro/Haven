@@ -1,7 +1,9 @@
 // HAVEN — interface e fluxo da sala.
 //
 // Regras que a interface mostra (e o servidor garante):
-// - Só quem transmite vê pause/avanço/encerrar/qualidade.
+// - Palco limpo: play/pausa não existe em aparelho nenhum, quem
+//   controla é o reprodutor de quem transmite. Avanço/encerrar/
+//   qualidade só para quem transmite.
 // - Quem assiste controla só o próprio aparelho: volume, mudo, tela cheia.
 // - A qualidade calibra e trava no melhor degrau estável (quality.js);
 //   a informação dela fica fora do palco — tela cheia é só o filme.
@@ -535,6 +537,11 @@ function renderPeople() {
 
 // ------------------------------------------------------------ palco
 const video = $('stage-video');
+// Sem controles nativos nunca: o iOS desenha um play gigante sobre
+// vídeo vazio/pausado, e quem assiste não pausa nada — o reprodutor
+// de quem transmite toca o barco.
+video.controls = false;
+video.removeAttribute('controls');
 
 function renderStage() {
   const streaming = someoneStreaming();
@@ -544,6 +551,7 @@ function renderStage() {
   // os próprios controles (transmitindo / espectador / palco livre).
   $('room').dataset.role = !streaming ? 'livre' : mine ? 'transmitindo' : 'espectador';
 
+  video.hidden = !streaming; // sem transmissão, sem elemento p/ o iOS enfeitar
   $('stage-empty').hidden = streaming;
   $('controls').hidden = !streaming;
   $('source-actions').hidden = streaming;
@@ -565,10 +573,8 @@ function renderStage() {
     : `<strong>${streamer?.name ?? 'Alguém'}</strong> está transmitindo${title}`;
 
   // Controles da transmissão: só para quem transmite.
-  $('btn-playpause').hidden = !mine;
   $('btn-stop').hidden = !mine;
   $('seek-wrap').hidden = !(mine && state.localSource !== 'screen');
-  $('viewer-note').hidden = mine;
   $('quality-panel').hidden = !mine;
   $('audio-panel').hidden = !(mine && state.localSource !== 'screen');
   applyDisplayMode();
@@ -578,8 +584,6 @@ function renderStage() {
 
 function renderPlayback() {
   const playing = state.playback?.playing ?? true;
-  $('btn-playpause').textContent = playing ? '❚❚' : '▶';
-  $('paused-badge').hidden = playing || !someoneStreaming();
   if (state.playback?.duration > 0) {
     const elapsed = playing ? (Date.now() - state.playback.at) / 1000 : 0;
     const time = Math.min(state.playback.time + elapsed, state.playback.duration);
@@ -1171,23 +1175,6 @@ function broadcastState(action = 'state') {
 }
 setInterval(() => { if (isStreamer() && state.localSource !== 'screen') broadcastState('state'); }, 2000);
 
-$('btn-playpause').addEventListener('click', () => {
-  if (!isStreamer()) return;
-  if (state.localSource === 'screen') {
-    // Pausar a guia = parar de enviar quadros novos; quem assiste vê o aviso.
-    const track = state.localStream?.getVideoTracks()[0];
-    if (track) track.enabled = !track.enabled;
-    state.playback = { playing: track?.enabled ?? true, time: 0, duration: 0, at: Date.now() };
-    send({ type: 'control', action: state.playback.playing ? 'play' : 'pause', ...state.playback });
-    renderPlayback();
-  } else if (video.paused) {
-    video.play().then(() => broadcastState('play')).catch(() => {});
-  } else {
-    video.pause();
-    broadcastState('pause');
-  }
-});
-
 $('seek').addEventListener('change', () => {
   if (!isStreamer() || state.localSource === 'screen' || !Number.isFinite(video.duration)) return;
   video.currentTime = ($('seek').value / 1000) * video.duration;
@@ -1336,7 +1323,9 @@ function unlockAudio() {
   resumeAudioContext();
   document.querySelectorAll('audio[data-voice]').forEach(playVoiceAudio);
   if (video.srcObject && !isStreamer()) {
-    video.muted = false;
+    // Gesto mínimo p/ o iOS liberar o som: só desmuta quem não
+    // mutou o próprio aparelho, sem botão de pausa sobre o filme.
+    video.muted = state.filmMuted;
     video.play().catch(() => {});
   }
 }

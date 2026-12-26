@@ -16,13 +16,13 @@ test('[hidden] vence qualquer display de classe', () => {
 });
 
 test('espectador não vê controles de transmissão nem qualidade', () => {
-  for (const id of ['source-actions', 'quality-panel', 'btn-playpause', 'btn-stop', 'seek-wrap']) {
+  for (const id of ['source-actions', 'quality-panel', 'btn-stop', 'seek-wrap']) {
     assert.match(css, new RegExp(`#room\\[data-role="espectador"\\] #${id}`), id);
   }
 });
 
 test('palco livre não mostra controles nem selo de qualidade', () => {
-  for (const id of ['controls', 'quality-panel', 'quality-info']) {
+  for (const id of ['stage-video', 'controls', 'quality-panel', 'quality-info']) {
     assert.match(css, new RegExp(`#room\\[data-role="livre"\\] #${id}`), id);
   }
 });

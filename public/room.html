@@ -92,7 +92,7 @@
     <div class="room-layout">
       <section class="stage-wrap" aria-label="Palco">
         <div id="stage" class="stage">
-          <video id="stage-video" autoplay muted playsinline webkit-playsinline></video>
+          <video id="stage-video" autoplay muted playsinline webkit-playsinline disablepictureinpicture controlslist="nodownload noplaybackrate noremoteplayback" hidden></video>
 
           <div id="stage-empty" class="stage-empty">
             <svg class="stage-empty-logo" aria-hidden="true"><use href="#haven-logo"/></svg>
@@ -106,18 +106,17 @@
             <p class="stage-empty-hint">Só quem transmite controla pause, avanço e qualidade.</p>
           </div>
 
-          <div id="paused-badge" class="paused-badge" hidden>Pausado por quem transmite</div>
           <div id="reactions-layer" class="reactions-layer" aria-hidden="true"></div>
 
-          <!-- Controles: os da transmissão só existem para quem transmite.
-               Volume e tela cheia são de cada aparelho e ficam para todos. -->
+          <!-- Palco limpo: sem play/pausa em aparelho nenhum — o reprodutor
+               de quem transmite toca o barco. No palco só o que é de
+               cada aparelho (volume, Preencher, tela cheia) e, para quem
+               transmite arquivo, avanço e encerrar. -->
           <div id="controls" class="controls" hidden>
-            <button id="btn-playpause" class="ctl" title="Pausar / continuar" hidden>❚❚</button>
             <div id="seek-wrap" class="seek-wrap" hidden>
               <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Avançar ou voltar">
               <span id="time-label" class="time-label">0:00</span>
             </div>
-            <span id="viewer-note" class="viewer-note" hidden>Só quem transmite controla</span>
             <div class="controls-spacer"></div>
             <button id="btn-mute" class="ctl" title="Mudo do seu aparelho">🔊</button>
             <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume do seu aparelho">

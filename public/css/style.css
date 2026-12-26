@@ -32,13 +32,12 @@
 #room[data-role="espectador"] #source-actions,
 #room[data-role="espectador"] #quality-panel,
 #room[data-role="espectador"] #audio-panel,
-#room[data-role="espectador"] #btn-playpause,
 #room[data-role="espectador"] #btn-stop,
 #room[data-role="espectador"] #seek-wrap,
 #room[data-role="transmitindo"] #source-actions,
-#room[data-role="transmitindo"] #viewer-note,
 #room[data-role="transmitindo"] #btn-display,
 #room[data-role="transmitindo"] .ctl-zoom,
+#room[data-role="livre"] #stage-video,
 #room[data-role="livre"] #controls,
 #room[data-role="livre"] #quality-panel,
 #room[data-role="livre"] #audio-panel,
@@ -213,6 +212,7 @@ input[type="text"]:focus { border-color: var(--amber); }
   object-fit: contain; /* Ajustar: quadro inteiro, nunca corta legenda */
   background: #000;
   display: block;
+  pointer-events: none; /* toque no palco não pausa: só mostra controles */
   transform-origin: center center;
   transition: transform 0.25s ease;
 }
@@ -237,13 +237,6 @@ input[type="text"]:focus { border-color: var(--amber); }
 }
 .source-actions .btn { width: 100%; }
 
-.paused-badge {
-  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
-  background: rgba(5, 8, 15, 0.78);
-  border: 1px solid var(--card-border);
-  padding: 8px 16px; border-radius: 999px; font-size: 0.9rem;
-  pointer-events: none;
-}
 
 
 .reactions-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -281,7 +274,6 @@ input[type="text"]:focus { border-color: var(--amber); }
 .seek-wrap { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .seek-wrap input { flex: 1; min-width: 0; accent-color: var(--amber); }
 .time-label { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
-.viewer-note { color: var(--muted); font-size: 0.88rem; }
 #volume { width: 84px; accent-color: var(--amber); }
 
 .stage-under {
@@ -417,7 +409,6 @@ input[type="text"]:focus { border-color: var(--amber); }
   .room-layout { grid-template-columns: minmax(0, 1fr); }
   .chat-log { height: 180px; }
   #volume { display: none; } /* no celular o volume é o botão do aparelho */
-  .viewer-note { display: none; }
   .home { padding-top: calc(28px + var(--safe-top)); }
   .brand h1 { font-size: 2.2rem; }
 
@@ -445,8 +436,7 @@ input[type="text"]:focus { border-color: var(--amber); }
   .seek-wrap { gap: 8px; }
   .time-label { font-size: 0.78rem; }
 
-  .paused-badge { top: 12px; font-size: 0.82rem; padding: 6px 12px; }
-
+  
   .stage-under { padding-top: 10px; }
   .quality-panel { flex-wrap: wrap; }
 }
@@ -637,4 +627,15 @@ body[data-page="home"] .card:nth-of-type(3) { animation-delay: 0.1s; }
   .avatar-option { width: 52px; height: 52px; }
   .chat-form { flex-wrap: wrap; }
   .chat-form #chat-input { flex: 1 1 140px; }
+}
+
+/* Palco limpo: nenhum controle nativo do navegador sobre o filme,
+   em nenhum estado (vazio, tocando, pausado pelo transmissor). */
+.stage video::-webkit-media-controls,
+.stage video::-webkit-media-controls-enclosure,
+.stage video::-webkit-media-controls-panel,
+.stage video::-webkit-media-controls-play-button,
+.stage video::-webkit-media-controls-start-playback-button {
+  display: none !important;
+  -webkit-appearance: none;
 }
