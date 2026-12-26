@@ -19,6 +19,33 @@ const ICE_SERVERS = [
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
 
+/**
+ * Ordem de codecs de vídeo segura para o iPhone assistir.
+ *
+ * O Safari/iOS só decodifica H.264 com packetization-mode=1; a
+ * variante mode=0 que o Chrome também oferece pode ser negociada e
+ * o iPhone descarta todos os quadros em silêncio — áudio chegando,
+ * vídeo preto, conexão "saudável". Por isso mode=0 sai da oferta.
+ * Dentro do mode=1, High (64) > Main (4d) > Baseline (42): nitidez
+ * no mesmo bitrate, e o iPhone decodifica os três por hardware.
+ * VP8 fica como reserva; VP9/AV1 saem (sem decode por hardware no
+ * iPhone, e o notebook fraco não pode codificar isso para dois).
+ */
+export function orderVideoCodecs(codecs) {
+  const fmtp = (codec) => codec.sdpFmtpLine ?? '';
+  const profileRank = (codec) => {
+    const id = /profile-level-id=([0-9a-f]{2})/i.exec(fmtp(codec))?.[1]?.toLowerCase();
+    return { 64: 3, '4d': 2, 42: 1 }[id] ?? 0;
+  };
+  const h264 = (codecs ?? [])
+    .filter((c) => c.mimeType.toLowerCase() === 'video/h264'
+      && /packetization-mode=1/.test(fmtp(c)))
+    .sort((a, b) => profileRank(b) - profileRank(a));
+  const vp8 = (codecs ?? []).filter((c) => c.mimeType.toLowerCase() === 'video/vp8');
+  const rtx = (codecs ?? []).filter((c) => c.mimeType.toLowerCase() === 'video/rtx');
+  return [...h264, ...vp8, ...rtx];
+}
+
 export class RtcMesh {
   /**
    * @param {object} hooks
@@ -55,7 +82,11 @@ export class RtcMesh {
       if (candidate) this.sendSignal(peerId, { candidate });
     };
     pc.ontrack = ({ streams, track }) => {
-      if (streams[0]) this.onRemoteStream(peerId, streams[0], track);
+      // Safari às vezes entrega ontrack sem streams[]: sem este
+      // reserva a faixa chegava e era descartada — vídeo preto com
+      // a conexão perfeita. Monta o fluxo a partir da faixa.
+      const stream = streams[0] ?? new MediaStream([track]);
+      this.onRemoteStream(peerId, stream, track);
     };
     pc.onnegotiationneeded = async () => {
       try {
@@ -159,8 +190,11 @@ export class RtcMesh {
    * mandar som. Renegociar a cada toggle era caminho para faixa
    * órfã/muda, principalmente no Safari do iPhone.
    */
-  #swapTrack(entry, kind, track) {
-    const key = `${kind}-${track?.kind ?? 'audio'}`;
+  #swapTrack(entry, kind, track, trackKind = track?.kind ?? 'audio') {
+    // trackKind explícito: calar o vídeo (track=null) tem que calar
+    // o sender de VÍDEO. Sem isto, null caía sempre no sender de
+    // áudio e o de vídeo ficava com a faixa velha parada.
+    const key = `${kind}-${trackKind}`;
     const sender = entry.senders[key]
       ?? (kind === 'voice' ? entry.senders['voice-audio'] : null);
     if (sender) {
@@ -187,22 +221,13 @@ export class RtcMesh {
   #preferH264(pc, sender) {
     try {
       const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
-      const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs ?? [];
-      // Dentro do H.264, perfil alto primeiro: High (64) comprime bem
-      // melhor que Main (4d) e Baseline (42) no mesmo bitrate — é
-      // nitidez de graça, e o iPhone decodifica High por hardware.
-      // Sem ordenar, o navegador podia negociar Baseline e a imagem
-      // saía lavada mesmo com bitrate folgado.
-      const profileRank = (codec) => {
-        const id = /profile-level-id=([0-9a-f]{2})/i.exec(codec.sdpFmtpLine ?? '')?.[1]?.toLowerCase();
-        return { 64: 3, '4d': 2, 42: 1 }[id] ?? 0;
-      };
-      const h264 = codecs
-        .filter((c) => c.mimeType.toLowerCase() === 'video/h264')
-        .sort((a, b) => profileRank(b) - profileRank(a));
-      const rest = codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264');
-      if (transceiver?.setCodecPreferences && h264.length) {
-        transceiver.setCodecPreferences([...h264, ...rest]);
+      // Capacidades de ENVIO de quem transmite (não as de recepção):
+      // é a oferta que o iPhone vai responder.
+      const codecs = RTCRtpSender.getCapabilities?.('video')?.codecs
+        ?? RTCRtpReceiver.getCapabilities?.('video')?.codecs ?? [];
+      const ordered = orderVideoCodecs(codecs);
+      if (transceiver?.setCodecPreferences && ordered.length) {
+        transceiver.setCodecPreferences(ordered);
       }
     } catch { /* sem preferência, o navegador escolhe */ }
   }
@@ -216,7 +241,7 @@ export class RtcMesh {
       const kinds = new Set(tracks.map((t) => t.kind));
       // Faixas que sumiram (ex.: guia sem áudio) calam no sender.
       for (const kind of ['video', 'audio']) {
-        if (!kinds.has(kind)) this.#swapTrack(entry, 'film', null);
+        if (!kinds.has(kind)) this.#swapTrack(entry, 'film', null, kind);
       }
       const missing = tracks.filter((track) => !this.#swapTrack(entry, 'film', track));
       if (missing.length && stream) this.#addStream(entry, stream, 'film', missing);
@@ -371,6 +396,40 @@ export class RtcMesh {
     }
 
     return { sample, ...worst, limitation, sourceFps };
+  }
+
+  /**
+   * Empurrão de recuperação do espectador: vídeo preto com a conexão
+   * de pé (quadro-chave perdido, decoder do iPhone que não partiu).
+   * ICE restart força renegociação e um quadro-chave novo de quem
+   * transmite, sem sair da sala e sem mexer na qualidade travada.
+   */
+  nudgePeer(peerId) {
+    const entry = this.peers.get(peerId);
+    if (!entry || entry.pc.connectionState === 'closed') return false;
+    try { entry.pc.restartIce(); return true; } catch { return false; }
+  }
+
+  /** Recepção de vídeo de um par: bytes chegando sem quadro
+   *  decodificado é a assinatura de codec recusado pelo iPhone. */
+  async readReceiveStats(peerId) {
+    const entry = this.peers.get(peerId);
+    if (!entry) return null;
+    try {
+      const stats = await entry.pc.getStats();
+      for (const report of stats.values()) {
+        if (report.type === 'inbound-rtp' && report.kind === 'video') {
+          return {
+            bytes: report.bytesReceived ?? 0,
+            framesDecoded: report.framesDecoded ?? 0,
+            framesReceived: report.framesReceived ?? 0,
+            width: report.frameWidth ?? 0,
+            height: report.frameHeight ?? 0,
+          };
+        }
+      }
+    } catch { /* sem estatísticas, o vigia usa o elemento */ }
+    return null;
   }
 
   /**

@@ -61,6 +61,10 @@ const state = {
   poll: null,
   systemAudioGuard: null, // abaixa o som do sistema quando alguém fala
   blackWatchTimer: null, // vigia captura preta (reprodutor de mídia)
+  remoteFilm: null, // { peerId, stream } filme recebido, mesmo antes do anúncio
+  viewerWatchTimer: null, // vigia vídeo preto no espectador (iPhone)
+  viewerBlackSince: 0,
+  viewerNudgedAt: 0,
 };
 
 const isStreamer = () => state.streamerId && state.streamerId === state.selfId;
@@ -299,6 +303,12 @@ function handleMessage(msg) {
       state.stream = msg.stream;
       mesh.setFilmStreamId(msg.stream?.streamId ?? null);
       state.playback = { playing: true, time: 0, duration: 0, at: Date.now() };
+      // O vídeo pode ter chegado antes deste aviso: reanexa o que
+      // já está guardado em vez de esperar um ontrack que não volta
+      // (troca de faixa no mesmo sender não dispara ontrack de novo).
+      if (!isStreamer() && state.remoteFilm?.peerId === msg.streamerId) {
+        attachFilmStream(state.remoteFilm.peerId, state.remoteFilm.stream);
+      }
       renderPeople();
       renderStage();
       recordSessionOnce();
@@ -1125,17 +1135,46 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ------------------------------------------------------------ receber
+// Faixa de VÍDEO remota é sempre o filme — voz é só áudio. Antes o
+// palco só aceitava o fluxo se o anúncio da transmissão já tivesse
+// chegado (streamId batendo); na corrida entre a oferta WebRTC e o
+// aviso do servidor, o vídeo era tratado como voz, nunca entrava no
+// palco e o iPhone ficava preto com o áudio da sala funcionando.
+function attachFilmStream(peerId, stream) {
+  state.remoteFilm = { peerId, stream };
+  if (isStreamer()) return;
+  if (video.srcObject !== stream) video.srcObject = stream;
+  video.playsInline = true;
+  // Nasce mudo para o iOS deixar tocar; desmuta assim que o play
+  // pega (quem entrou na sala já tocou na tela).
+  video.muted = true;
+  video.play()
+    .then(() => { video.muted = state.filmMuted; })
+    .catch(() => { video.muted = true; video.play().catch(() => {}); });
+  renderStage();
+  startViewerWatch();
+}
+
 function handleRemoteStream(peerId, stream, track) {
-  // A transmissão é o fluxo anunciado pelo servidor; o resto é voz.
-  if (state.stream && stream.id === state.stream.streamId) {
-    if (video.srcObject !== stream) video.srcObject = stream;
-    video.muted = false;
-    video.play().catch(() => {
-      toast('Toca no palco para liberar o som.');
-      video.muted = true;
-      video.play().catch(() => {});
-    });
-    renderStage();
+  const isFilm = track?.kind === 'video'
+    || stream.getVideoTracks().length > 0
+    || (state.stream && stream.id === state.stream.streamId)
+    || state.remoteFilm?.stream === stream;
+  if (isFilm) {
+    // Garante as duas faixas no mesmo fluxo do palco: no Safari o
+    // áudio do filme pode chegar num ontrack separado do vídeo.
+    const known = state.remoteFilm?.peerId === peerId ? state.remoteFilm.stream : null;
+    if (known && known !== stream) {
+      for (const t of stream.getTracks()) {
+        if (!known.getTracks().some((k) => k.id === t.id)) known.addTrack(t);
+      }
+      attachFilmStream(peerId, known);
+    } else {
+      attachFilmStream(peerId, stream);
+    }
+    if (track) {
+      track.onunmute = () => { if (!isStreamer()) video.play().catch(() => {}); };
+    }
     return;
   }
   // Voz de outra pessoa: um <audio> por pessoa, FORA de container
@@ -1256,8 +1295,72 @@ function updateSpeaking() {
 
 function clearRemoteStage() {
   if (video.srcObject && video.srcObject !== state.localStream) video.srcObject = null;
+  state.remoteFilm = null;
+  stopViewerWatch();
   $('quality-info').hidden = true;
 }
+
+// Vigia do espectador: transmissão anunciada mas nenhum quadro
+// decodificado no iPhone (videoWidth 0 / readyState baixo / faixa
+// muda) por alguns segundos = vídeo preto. Recupera em escada, sem
+// atrapalhar quem transmite: 1) reanexa e dá play de novo;
+// 2) empurrão de renegociação (quadro-chave novo), no máximo 1×/30s.
+// Filme pausado não dispara: quadro pausado continua decodificado.
+function startViewerWatch() {
+  if (state.viewerWatchTimer) return;
+  state.viewerBlackSince = 0;
+  state.viewerWatchTimer = setInterval(async () => {
+    if (isStreamer() || !someoneStreaming() || !state.remoteFilm) {
+      stopViewerWatch();
+      return;
+    }
+    const track = state.remoteFilm.stream.getVideoTracks()[0];
+    const hasFrame = video.videoWidth > 0 && video.readyState >= 2 && !video.paused;
+    if (hasFrame && track && !track.muted) {
+      state.viewerBlackSince = 0;
+      return;
+    }
+    if (state.playback && state.playback.playing === false && video.videoWidth > 0) return;
+    const now = Date.now();
+    if (!state.viewerBlackSince) { state.viewerBlackSince = now; return; }
+    const blackFor = now - state.viewerBlackSince;
+    if (blackFor >= 4000 && blackFor < 10000) {
+      // Reanexar o mesmo fluxo acorda o decoder do Safari.
+      const { stream } = state.remoteFilm;
+      if (video.srcObject === stream) video.srcObject = null;
+      video.srcObject = stream;
+      video.muted = true;
+      video.play()
+        .then(() => { video.muted = state.filmMuted; })
+        .catch(() => {});
+      state.viewerBlackSince = now - 6000; // próximo degrau em ~4s
+    } else if (blackFor >= 10000 && now - state.viewerNudgedAt > 30_000) {
+      state.viewerNudgedAt = now;
+      state.viewerBlackSince = now;
+      if (mesh.nudgePeer(state.remoteFilm.peerId)) {
+        toast('O vídeo não chegou aqui — reconectando a imagem…');
+      }
+    }
+  }, 2000);
+}
+
+function stopViewerWatch() {
+  clearInterval(state.viewerWatchTimer);
+  state.viewerWatchTimer = null;
+  state.viewerBlackSince = 0;
+}
+
+// Voltar do segundo plano no iPhone pausa o elemento: retoma sozinho.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || isStreamer()) return;
+  if (state.remoteFilm && someoneStreaming()) {
+    if (video.srcObject !== state.remoteFilm.stream) {
+      video.srcObject = state.remoteFilm.stream;
+    }
+    video.play().catch(() => {});
+    startViewerWatch();
+  }
+});
 
 // ------------------------------------------------------------ qualidade
 const qualitySelect = $('quality-select');
