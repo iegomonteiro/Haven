@@ -239,10 +239,41 @@ $('name-input').addEventListener('input', () => {
   }, 800);
 });
 
+// ------------------------------------------------------------ sala permanente
+// Sempre na home, logado ou não, para quem já participou e saiu:
+// vem do servidor, não da conta, e não tem botão de excluir.
+async function renderPermanentRooms() {
+  try {
+    const res = await fetch('/api/permanent-rooms');
+    if (!res.ok) return;
+    const { rooms } = await res.json();
+    if (!rooms?.length) return;
+    const list = $('permanent-list');
+    list.innerHTML = '';
+    for (const room of rooms) {
+      const li = document.createElement('li');
+      li.className = 'simple-row';
+      const label = document.createElement('span');
+      label.innerHTML = `<strong></strong> <span class="muted"></span>`;
+      label.querySelector('strong').textContent = room.name || room.code;
+      label.querySelector('.muted').textContent = `${room.code} · permanente`;
+      const enter = document.createElement('button');
+      enter.className = 'btn btn-primary btn-small';
+      enter.textContent = 'Entrar';
+      enter.addEventListener('click', () => { location.href = `/sala/${room.code}`; });
+      li.append(label, enter);
+      list.appendChild(li);
+    }
+    $('permanent-card').hidden = false;
+  } catch { /* sem servidor, o código continua entrando pelo campo acima */ }
+}
+renderPermanentRooms();
+
 // ------------------------------------------------------------ salas fixas
 async function renderFixedRooms() {
   const list = $('fixed-list');
-  const rooms = await listFixedRooms(account.user.id).catch(() => []);
+  const rooms = (await listFixedRooms(account.user.id).catch(() => []))
+    .filter((room) => room.code !== 'SUUJBY'); // permanente já aparece acima
   list.innerHTML = rooms.length ? '' : '<li class="section-note">Nenhuma sala fixa ainda.</li>';
   for (const room of rooms) {
     const li = document.createElement('li');

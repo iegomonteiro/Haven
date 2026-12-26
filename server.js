@@ -9,6 +9,9 @@
 // 3. Salas temporárias vivem em memória. Salas fixas moram no Supabase
 //    (haven_rooms) e são reconhecidas aqui pela leitura pública do código,
 //    então sobrevivem a deploy/restart sem segredo no servidor.
+// 4. Sala PERMANENTE mora neste registro do servidor: nunca encerra,
+//    nunca some da lista e entra sempre pelo mesmo código, mesmo para
+//    quem já saiu e mesmo após restart/deploy/banco fora do ar.
 
 import express from 'express';
 import { WebSocketServer } from 'ws';
@@ -23,6 +26,11 @@ const PORT = process.env.PORT || 3000;
 // Sobrescrevível só para teste local (banco falso); em produção é o projeto real.
 const SUPABASE_URL = process.env.HAVEN_SUPABASE_URL || 'https://wfndayncybtgfmcixtqg.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_iY6y_K20wqKWyQUx1HcVVg_gR5XtIeT';
+
+// Sala permanente restaurada a pedido do Iego (26/12/2026): a SUUJBY
+// tinha encerrado e sumido; agora ela fica sempre lá.
+const PERMANENT_ROOMS = [{ code: 'SUUJBY', name: 'Filminho' }];
+const permanentRoom = (code) => PERMANENT_ROOMS.find((r) => r.code === code) || null;
 
 const app = express();
 app.disable('x-powered-by');
@@ -57,16 +65,20 @@ app.post('/api/rooms', (req, res) => {
   const room = createRoom();
   res.status(201).json({ room: room.code });
 });
+app.get('/api/permanent-rooms', (req, res) => {
+  res.json({ rooms: PERMANENT_ROOMS.map((r) => ({ ...r, permanent: true })) });
+});
 app.get('/api/rooms/:code', async (req, res) => {
   const code = String(req.params.code ?? '').trim().toUpperCase();
-  const room = rooms.get(code) || await fixedRoom(code);
+  const permanent = permanentRoom(code);
+  const room = rooms.get(code) || permanent || await fixedRoom(code);
   if (!room) {
     return res.status(404).json({
       exists: false,
       message: 'Sala não encontrada. Confere o código — ela pode já ter sido encerrada.',
     });
   }
-  return res.json({ exists: true, room: room.code, name: room.name || '', fixed: Boolean(room.fixed) });
+  return res.json({ exists: true, room: room.code, name: room.name || '', fixed: Boolean(room.fixed || permanent), permanent: Boolean(permanent) });
 });
 
 app.use(express.static(publicDir, {
@@ -88,7 +100,7 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 const rooms = new Map(); // código -> { code, peers: Map<id, peer>, streamerId, stream, state }
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem letras/dígitos confusos
 
-function createRoom(code = newRoomCode(), { fixed = false, name = '' } = {}) {
+function createRoom(code = newRoomCode(), { fixed = false, name = '', permanent = false } = {}) {
   // Nunca sobrescrever uma sala viva com o mesmo código: quem já está
   // dentro ficaria preso num objeto órfão, invisível para os próximos
   // que entram — a sala partia em grupos que não se viam (21/12/2026).
@@ -97,7 +109,7 @@ function createRoom(code = newRoomCode(), { fixed = false, name = '' } = {}) {
   const room = {
     code, peers: new Map(), streamerId: null,
     stream: null, state: null, emptySince: Date.now(),
-    fixed, name, poll: null,
+    fixed: fixed || permanent, permanent, name, poll: null,
   };
   rooms.set(room.code, room);
   return room;
@@ -117,6 +129,8 @@ function resolveRoom(code) {
     pending = (async () => {
       // Sala fixa sobrevive a restart: reconhece pelo banco e recria
       // a sala em memória com o mesmo código e nome.
+      const permanent = permanentRoom(code);
+      if (permanent) return createRoom(permanent.code, { permanent: true, name: permanent.name });
       const fixed = await fixedRoom(code);
       if (!fixed) return rooms.get(code) ?? null;
       return createRoom(fixed.code, { fixed: true, name: fixed.name });
@@ -153,7 +167,7 @@ function newRoomCode() {
   let code;
   do {
     code = Array.from(randomBytes(6), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
-  } while (rooms.has(code));
+  } while (rooms.has(code) || permanentRoom(code));
   return code;
 }
 
@@ -295,6 +309,7 @@ wss.on('connection', (ws) => {
           state: room.state,
           roomName: room.name || '',
           fixed: Boolean(room.fixed),
+          permanent: Boolean(room.permanent),
           poll: pollView(room, peer.id),
         });
         // Presença completa para TODOS, incluindo quem acabou de
@@ -483,7 +498,7 @@ wss.on('close', () => clearInterval(heartbeat));
 const roomCleanup = setInterval(() => {
   const cutoff = Date.now() - 5 * 60_000;
   for (const [code, room] of rooms) {
-    if (room.peers.size === 0 && room.emptySince && room.emptySince < cutoff) {
+    if (!room.permanent && room.peers.size === 0 && room.emptySince && room.emptySince < cutoff) {
       rooms.delete(code);
     }
   }
