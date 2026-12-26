@@ -326,6 +326,28 @@ input[type="text"]:focus { border-color: var(--amber); }
   padding: 3px 8px; border-radius: 999px;
 }
 .people .mic { margin-left: auto; flex: none; }
+.people .tag-muted-local { color: var(--muted); border-color: var(--card-border); }
+.people .tag-muted-room { color: #ff8a7a; border-color: rgba(255, 107, 90, 0.55); }
+.people li.muted-peer .avatar,
+.people li.muted-peer .avatar-img { filter: grayscale(1); opacity: 0.55; box-shadow: none; }
+.people li.muted-peer .who { color: var(--muted); }
+.people li:has(.mute-peer-btn) .tag,
+.people li:has(.mute-peer-btn) .mic { margin-left: 0; }
+.mute-peer-btn {
+  margin-left: auto; flex: none; min-height: 44px; padding: 8px 12px;
+  background: var(--bg-soft); color: var(--text);
+  border: 1px solid var(--card-border); border-radius: 999px;
+  font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer;
+}
+.mute-peer-btn[aria-pressed="true"] { color: #ff8a7a; border-color: rgba(255, 107, 90, 0.55); }
+.people .mute-menu { flex-direction: column; align-items: stretch; gap: 8px; padding-left: 44px; }
+.mute-option {
+  min-height: 48px; padding: 10px 14px; text-align: left;
+  background: var(--bg-soft); color: var(--text);
+  border: 1px solid var(--card-border); border-radius: 12px;
+  font: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+}
+.mute-option-room { color: #ff8a7a; border-color: rgba(255, 107, 90, 0.45); }
 
 .side-chat { display: flex; flex-direction: column; }
 .chat-log {

@@ -177,6 +177,9 @@ const cleanColor = (value) => (/^#[0-9a-f]{6}$/i.test(value ?? '') ? value : '#f
 function publicPeer(peer) {
   return {
     id: peer.id, name: peer.name, color: peer.color, micOn: peer.micOn,
+    // Mutado na sala por quem transmite: todos veem o estado, e o
+    // aparelho da pessoa desliga o próprio mic ao receber o aviso.
+    roomMuted: Boolean(peer.roomMuted),
     avatarStyle: peer.avatarStyle || '', avatarSeed: peer.avatarSeed || '',
     userId: peer.userId || '',
   };
@@ -226,6 +229,16 @@ function broadcast(room, msg, exceptId = null) {
   }
 }
 
+// Transmissão acabou (ou quem transmitia saiu): ninguém fica preso
+// mutado na sala sem quem possa desmutar.
+function clearRoomMutes(room) {
+  for (const peer of room.peers.values()) {
+    if (!peer.roomMuted) continue;
+    peer.roomMuted = false;
+    broadcast(room, { type: 'room-mute', peerId: peer.id, muted: false, by: null });
+  }
+}
+
 function presence(room) {
   return {
     type: 'presence',
@@ -247,7 +260,7 @@ function allowed(peer, bucket, limit, windowMs) {
 wss.on('connection', (ws) => {
   const peer = {
     id: randomBytes(8).toString('hex'),
-    ws, name: 'Convidado', color: '#f5a623', micOn: false, room: null, rate: {},
+    ws, name: 'Convidado', color: '#f5a623', micOn: false, roomMuted: false, room: null, rate: {},
   };
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -284,12 +297,15 @@ wss.on('connection', (ws) => {
         if (peer.sessionId) {
           for (const other of [...room.peers.values()]) {
             if (other.sessionId !== peer.sessionId) continue;
+            // Recarregar a página não foge do mute da sala.
+            if (other.roomMuted) peer.roomMuted = true;
             room.peers.delete(other.id);
             other.room = null; // o close dela não mexe mais na sala
             if (room.streamerId === other.id) {
               room.streamerId = null;
               room.stream = null;
               room.state = null;
+              clearRoomMutes(room);
               broadcast(room, { type: 'stream-stopped' });
             }
             try { other.ws.terminate(); } catch { /* já caiu */ }
@@ -380,7 +396,27 @@ wss.on('connection', (ws) => {
       }
 
       case 'mic-state': {
-        peer.micOn = Boolean(msg.on);
+        // Mutado na sala não religa o mic por fora da interface:
+        // o servidor segura o estado até quem transmite desmutar.
+        peer.micOn = Boolean(msg.on) && !peer.roomMuted;
+        broadcast(room, presence(room));
+        break;
+      }
+
+      // Mutar uma pessoa para a sala inteira: só quem transmite.
+      // O aviso vai para todos; o aparelho da pessoa desliga o
+      // próprio mic e os outros silenciam a voz dela localmente.
+      // Mutar "para mim" é só no aparelho de quem toca, sem servidor.
+      case 'mute-peer': {
+        if (!isStreamer) return;
+        if (!allowed(peer, 'mute', 30, 10_000)) return;
+        const target = room.peers.get(msg.to);
+        if (!target || target.id === peer.id) return;
+        target.roomMuted = Boolean(msg.muted);
+        if (target.roomMuted) target.micOn = false;
+        broadcast(room, {
+          type: 'room-mute', peerId: target.id, muted: target.roomMuted, by: peer.id,
+        });
         broadcast(room, presence(room));
         break;
       }
@@ -416,6 +452,7 @@ wss.on('connection', (ws) => {
         room.streamerId = null;
         room.stream = null;
         room.state = null;
+        clearRoomMutes(room);
         broadcast(room, { type: 'stream-stopped' });
         broadcast(room, presence(room));
         break;
@@ -473,6 +510,7 @@ wss.on('connection', (ws) => {
       room.streamerId = null;
       room.stream = null;
       room.state = null;
+      clearRoomMutes(room);
       broadcast(room, { type: 'stream-stopped' });
     }
     if (room.peers.size === 0) {

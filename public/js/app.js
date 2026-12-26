@@ -42,6 +42,11 @@ const state = {
   micOn: false, // faixa viva agora (não é a intenção: ver mic.js)
   micStatus: 'off', // off | on | restoring | blocked
   voiceVolume: Math.min(100, Math.max(0, Number(localStorage.getItem('haven.voiceVolume') ?? 100) || 0)),
+  // Mutados só para mim neste aparelho (não afeta os outros nem o
+  // filme). Mutado na sala vem na presença (peer.roomMuted) e só
+  // quem transmite liga/desliga.
+  localMuted: new Set(),
+  muteMenuPeerId: null, // pessoa com opções de mute abertas na lista
   speaking: new Set(),
   quality: new QualityLock(),
   statsTimer: null,
@@ -169,6 +174,8 @@ const mesh = new RtcMesh({
     document.querySelector(`audio[data-voice="${peerId}"]`)?.remove();
     stopLevelMeter(peerId);
     state.speaking.delete(peerId);
+    state.localMuted.delete(peerId);
+    if (state.muteMenuPeerId === peerId) state.muteMenuPeerId = null;
   },
 });
 
@@ -269,7 +276,11 @@ function handleMessage(msg) {
       for (const peer of before.values()) {
         if (!now.has(peer.id) && peer.id !== state.selfId) systemChat(`${peer.name} saiu da sala`);
       }
+      for (const peerId of [...state.localMuted]) {
+        if (!now.has(peerId)) state.localMuted.delete(peerId);
+      }
       renderPeople();
+      for (const peer of msg.peers) applyVoiceMute(peer.id);
       renderStage();
       // Entrou mais um espectador = mais uma codificação no
       // notebook: o teto automático desce antes de o fps cair.
@@ -278,6 +289,29 @@ function handleMessage(msg) {
         mesh.applyStep(state.quality.step);
         renderQualityInfo();
       }
+      break;
+    }
+
+    case 'room-mute': {
+      // Quem transmite mutou/desmutou alguém na sala inteira. Se sou
+      // eu, meu mic desliga de verdade; desmutar não religa sozinho,
+      // eu toco no mic quando quiser falar.
+      const target = peerById(msg.peerId);
+      if (target) target.roomMuted = Boolean(msg.muted);
+      if (msg.peerId === state.selfId) {
+        if (msg.muted) {
+          mic.mute();
+          toast('Quem transmite mutou seu microfone na sala.');
+        } else {
+          toast('Você foi desmutado na sala. Toca no mic para falar.');
+        }
+      } else if (target) {
+        systemChat(msg.muted
+          ? `${target.name} foi mutado na sala por quem transmite`
+          : `${target.name} foi desmutado na sala`);
+      }
+      applyVoiceMute(msg.peerId);
+      renderPeople();
       break;
     }
 
@@ -372,6 +406,42 @@ $('leave-room').addEventListener('click', () => {
 });
 
 // ------------------------------------------------------------ pessoas
+// Mutar pessoa: "para mim" silencia só neste aparelho (o <audio> da
+// voz dela); "na sala" só quem transmite, o servidor avisa todos e o
+// aparelho dela desliga o próprio mic. Filme nunca é afetado: a voz
+// de cada pessoa é um elemento separado do palco.
+const peerById = (peerId) => state.peers.find((p) => p.id === peerId);
+const roomMutedPeer = (peerId) => Boolean(peerById(peerId)?.roomMuted);
+const mutedForMe = (peerId) => state.localMuted.has(peerId) || roomMutedPeer(peerId);
+const selfRoomMuted = () => roomMutedPeer(state.selfId);
+
+function applyVoiceMute(peerId) {
+  const audio = document.querySelector(`audio[data-voice="${peerId}"]`);
+  if (audio) audio.muted = mutedForMe(peerId);
+  if (mutedForMe(peerId)) state.speaking.delete(peerId);
+}
+
+function toggleLocalMute(peer) {
+  if (state.localMuted.has(peer.id)) {
+    state.localMuted.delete(peer.id);
+    toast(`Você voltou a ouvir ${peer.name}.`);
+  } else {
+    state.localMuted.add(peer.id);
+    toast(`${peer.name} mutado para você. Os outros continuam ouvindo.`);
+  }
+  applyVoiceMute(peer.id);
+  renderPeople();
+}
+
+function toggleRoomMute(peer) {
+  if (!isStreamer()) return;
+  const muted = !peer.roomMuted;
+  send({ type: 'mute-peer', to: peer.id, muted });
+  toast(muted
+    ? `${peer.name} mutado na sala inteira.`
+    : `${peer.name} desmutado na sala.`);
+}
+
 function renderPeople() {
   const list = $('people');
   list.innerHTML = '';
@@ -379,7 +449,10 @@ function renderPeople() {
   for (const peer of state.peers) {
     const li = document.createElement('li');
     li.dataset.peerId = peer.id;
-    if (state.speaking.has(peer.id)) li.classList.add('speaking');
+    const localMuted = state.localMuted.has(peer.id);
+    const roomMuted = Boolean(peer.roomMuted);
+    if (state.speaking.has(peer.id) && !localMuted && !roomMuted) li.classList.add('speaking');
+    if (localMuted || roomMuted) li.classList.add('muted-peer');
     let avatar;
     if (peer.avatarStyle && peer.avatarSeed) {
       avatar = document.createElement('img');
@@ -403,14 +476,60 @@ function renderPeople() {
       tag.textContent = 'transmitindo';
       li.appendChild(tag);
     }
-    if (peer.micOn) {
+    if (roomMuted) {
+      const tag = document.createElement('span');
+      tag.className = 'tag tag-muted-room';
+      tag.textContent = 'mutado na sala';
+      li.appendChild(tag);
+    } else if (localMuted) {
+      const tag = document.createElement('span');
+      tag.className = 'tag tag-muted-local';
+      tag.textContent = 'mutado p/ você';
+      li.appendChild(tag);
+    }
+    if (peer.micOn && !roomMuted) {
       const mic = document.createElement('span');
       mic.className = 'mic';
       mic.title = 'Microfone ligado';
-      mic.textContent = state.speaking.has(peer.id) ? '🔊' : '🎙️';
+      mic.textContent = state.speaking.has(peer.id) && !localMuted ? '🔊' : '🎙️';
       li.appendChild(mic);
     }
+    // Mutar outra pessoa: toque abre as opções. Quem não transmite
+    // só tem "para mim" (um toque muta/desmuta direto); quem
+    // transmite escolhe entre "para mim" e "na sala inteira".
+    if (peer.id !== state.selfId) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mute-peer-btn';
+      const anyMuted = localMuted || roomMuted;
+      btn.textContent = anyMuted ? '🔇 Desmutar' : '🔇 Mutar';
+      btn.setAttribute('aria-pressed', String(anyMuted));
+      btn.setAttribute('aria-label', `${anyMuted ? 'Desmutar' : 'Mutar'} ${peer.name}`);
+      btn.addEventListener('click', () => {
+        if (!isStreamer()) { toggleLocalMute(peer); return; }
+        state.muteMenuPeerId = state.muteMenuPeerId === peer.id ? null : peer.id;
+        renderPeople();
+      });
+      li.appendChild(btn);
+    }
     list.appendChild(li);
+
+    if (peer.id !== state.selfId && isStreamer() && state.muteMenuPeerId === peer.id) {
+      const menu = document.createElement('li');
+      menu.className = 'mute-menu';
+      const localBtn = document.createElement('button');
+      localBtn.type = 'button';
+      localBtn.className = 'mute-option';
+      localBtn.textContent = localMuted ? `Desmutar ${peer.name} para mim` : `Mutar ${peer.name} para mim`;
+      localBtn.addEventListener('click', () => toggleLocalMute(peer));
+      const roomBtn = document.createElement('button');
+      roomBtn.type = 'button';
+      roomBtn.className = 'mute-option mute-option-room';
+      roomBtn.textContent = roomMuted ? `Desmutar ${peer.name} na sala` : `Mutar ${peer.name} na sala inteira`;
+      roomBtn.addEventListener('click', () => toggleRoomMute(peer));
+      menu.append(localBtn, roomBtn);
+      list.appendChild(menu);
+    }
   }
 }
 
@@ -1192,7 +1311,9 @@ function handleRemoteStream(peerId, stream, track) {
     $('voice-audios').appendChild(audio);
   }
   audio.volume = state.voiceVolume / 100;
-  audio.muted = false;
+  // Pessoa mutada para mim (ou na sala) continua tocando em
+  // silêncio: desmutar é instantâneo e o filme não é afetado.
+  audio.muted = mutedForMe(peerId);
   if (audio.srcObject !== stream) audio.srcObject = stream;
   playVoiceAudio(audio);
   if (track?.kind === 'audio') {
@@ -1280,7 +1401,9 @@ function updateSpeaking() {
       sum += centered * centered;
     }
     const rms = Math.sqrt(sum / meter.data.length);
-    const talking = rms > 0.018;
+    // Quem está mutado para mim não acende como falando nem faz a
+    // guarda anti-eco abaixar o filme: a voz dela não sai aqui.
+    const talking = rms > 0.018 && !mutedForMe(peerId);
     if (talking !== state.speaking.has(peerId)) {
       if (talking) state.speaking.add(peerId);
       else state.speaking.delete(peerId);
@@ -1583,6 +1706,10 @@ function renderMicButton() {
 
 $('btn-mic').addEventListener('click', async () => {
   unlockAudio();
+  if (selfRoomMuted() && !mic.wantMic) {
+    toast('Você está mutado na sala por quem transmite.');
+    return;
+  }
   const wasOff = !mic.wantMic;
   const ok = await mic.toggle();
   if (wasOff && !ok && mic.status === 'blocked' && !mic.everLive) {
