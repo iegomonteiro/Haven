@@ -1,8 +1,10 @@
-// Parâmetros de encode do filme (print do Disney+ em 25/12/2026:
-// imagem lavada no iPhone). A nitidez mora em quatro lugares:
-// captura da guia em 1080p, contentHint de detalhe, resolução do
-// degrau preservada (quem desce é a trava) e bitrate folgado com
-// piso. Estes testes travam os quatro contra regressão.
+// Parâmetros de encode do filme. Paridade com o LOGE, que o Iego
+// confirma que entregava imagem ótima no mesmo cenário (notebook
+// fraco, 2 iPhones): captura 1080p/30 ideal, contentHint 'motion',
+// degradationPreference 'disabled' (a trava é nossa, pelo fps
+// real), sem teto de 720p por espectador e bitrate folgado.
+// 'detail' + maintain-resolution + teto 720p era o borrão de
+// 26/12/2026. Estes testes travam a paridade contra regressão.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -26,20 +28,27 @@ test('bitrate folgado por degrau, rede doméstica aguenta', () => {
   }
 });
 
-test('captura da guia em 1080p24, sem teto escondido de 720p', () => {
-  assert.match(app, /width: \{ ideal: 1920, max: 1920 \}/);
-  assert.match(app, /height: \{ ideal: 1080, max: 1080 \}/);
-  assert.match(app, /frameRate: \{ ideal: 24, max: 30 \}/);
+test('captura da guia como no LOGE: 1080p ideal, 30 fps ideal/máximo', () => {
+  assert.match(app, /width: \{ ideal: 1920 \}/);
+  assert.match(app, /height: \{ ideal: 1080 \}/);
+  assert.match(app, /frameRate: \{ ideal: 30, max: 30 \}/);
 });
 
-test('filme pede detalhe, não fluidez extra', () => {
-  assert.match(app, /track\.contentHint = 'detail'/);
-  assert.doesNotMatch(app, /contentHint = 'motion'/);
+test('contentHint motion, como no LOGE', () => {
+  assert.match(app, /track\.contentHint = 'motion'/);
+  assert.doesNotMatch(app, /contentHint = 'detail'/);
 });
 
-test('resolução do degrau preservada; quem desce é a trava', () => {
-  assert.match(rtc, /degradationPreference = 'maintain-resolution'/);
-  assert.doesNotMatch(rtc, /degradationPreference = 'maintain-framerate'/);
+test('degradationPreference disabled; quem desce é a trava (LOGE)', () => {
+  assert.match(rtc, /degradationPreference = 'disabled'/);
+  assert.doesNotMatch(rtc, /degradationPreference = 'maintain-/);
+});
+
+test('calibra do topo sem teto por espectador (paridade LOGE)', () => {
+  assert.match(app, /state\.quality\.reset\(0\)/);
+  assert.doesNotMatch(app, /quality\.reset\(source === 'screen'/);
+  const quality = readFileSync(new URL('../public/js/quality.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(quality, /const cap = AUTO_FLOOR/);
 });
 
 test('piso de bitrate mantém o cano quente entre cenas', () => {

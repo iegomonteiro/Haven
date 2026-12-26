@@ -260,6 +260,11 @@ export class RtcMesh {
 
   /** Aplica um degrau de qualidade a todos os envios de vídeo. */
   async applyStep(step) {
+    // Capturar menos quadros também alivia o notebook, não só
+    // codificar menos (LOGE aplicava o teto na própria faixa).
+    this.localStream?.getVideoTracks().forEach((track) => {
+      track.applyConstraints?.({ frameRate: { max: step.fps } }).catch(() => {});
+    });
     const jobs = [];
     for (const { pc } of this.peers.values()) {
       for (const sender of pc.getSenders()) {
@@ -287,17 +292,15 @@ export class RtcMesh {
           : step.scale > 1 && !settings.width ? step.scale : 1;
         params.encodings[0].priority = 'high';
         params.encodings[0].networkPriority = 'high';
-        // Resolução do degrau é sagrada: quem decide descer é a
-        // trava (quality.js), medindo o fps real — não o navegador
-        // em silêncio. 'maintain-framerate' fazia o codificador
-        // encolher a resolução por conta própria para segurar os
-        // 24 fps, e o espectador recebia imagem menor e borrada sem
-        // o indicador mostrar (print do Disney+ em 25/12/2026).
-        // Filme já roda a 24 fps: acima disso fps não vale pixel.
-        // Se o notebook não sustentar o degrau, o fps cai, a trava
-        // enxerga em 2–4 s e desce um degrau de verdade, com
-        // bitrate folgado — 720p nítido ganha de 1080p lavado.
-        params.degradationPreference = 'maintain-resolution';
+        // Paridade com o LOGE: degradationPreference 'disabled'.
+        // A trava de qualidade é nossa (degrau medido pelo fps
+        // real); 'maintain-resolution' + contentHint 'detail'
+        // forçava o notebook fraco a segurar pixel e lavava a
+        // imagem. Com 'disabled' o navegador não derruba a
+        // resolução por dentro nem sacrifica o quadro: quem
+        // desce degrau é a trava, com o indicador dizendo a
+        // verdade (resolução/fps/Mbps reais do envio).
+        params.degradationPreference = 'disabled';
         jobs.push(sender.setParameters(params).catch(() => {}));
       }
     }

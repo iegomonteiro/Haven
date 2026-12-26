@@ -81,17 +81,15 @@ test('travado, cena parada não destrava; colapso de CPU desce e retrava', () =>
   assert.equal(lock.stepIndex, settled);
   assert.equal(lock.locked, true);
   feed(lock, 6, 4, { limitation: 'cpu', sourceFps: 24 }); // colapso real
-  assert.equal(lock.stepIndex, settled + 1);
+  assert.ok(lock.stepIndex > settled, 'colapso real desce degrau');
   feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
   assert.equal(lock.locked, true);
 });
 
-test('colapso de CPU desce um degrau por vez, sem pular intermediários', () => {
+test('calibração do LOGE: desabando pula degrau, estável trava alto', () => {
   const lock = new QualityLock();
   const cpu = { limitation: 'cpu', sourceFps: 30 };
-  feed(lock, 10, 4, cpu); // respiro + queda comprovada sustentada
-  assert.equal(lock.step.label, '1080p24'); // não pulou para 864p
-  feed(lock, 10, 3, cpu);
+  feed(lock, 10, 2, cpu); // rampa + razão < 0,45: pula um degrau (LOGE)
   assert.equal(lock.step.label, '864p24');
   feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
   assert.equal(lock.locked, true);
@@ -123,8 +121,8 @@ test('fonte entregando e codificador atrás também é estresse', () => {
 // sustentado é colapso de movimento e desce até fluir.
 test('colapso de movimento sem limitação reportada desce e retrava fluido', () => {
   const lock = new QualityLock();
-  lock.reset(2); // guia de streaming calibra de 864p24
-  lock.setViewers(2); // teto 720p24 com 2 espectadores
+  lock.reset(3); // já no piso prático 720p24
+  lock.setViewers(2); // sem teto por espectador (paridade LOGE)
   assert.equal(lock.step.label, '720p24');
   const choked = { limitation: 'none', sourceFps: 12, encodeMs: 30 };
   feed(lock, 24, 6, { limitation: 'none', sourceFps: 24 });
@@ -157,14 +155,34 @@ test('quadros descartados provam sufoco e descem degrau', () => {
   assert.equal(lock.step.label, '640p24');
 });
 
-test('segundo espectador derruba o teto para 720p na hora', () => {
+// Regressão do borrão de 26/12/2026: o teto de 720p24 com 2
+// espectadores fazia a imagem nascer 720p e o Preencher ampliava
+// no iPhone. No LOGE não havia desconto por espectador e a imagem
+// era ótima no mesmo cenário — quem manda é o fps medido.
+test('segundo espectador NÃO derruba para 720p (paridade LOGE)', () => {
   const lock = new QualityLock();
-  lock.reset(1);
-  feed(lock, 24, 6, { limitation: 'none', sourceFps: 24 });
+  lock.reset(0); // calibra do topo, como no LOGE
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
   assert.equal(lock.step.label, '1080p24');
-  assert.equal(lock.setViewers(2), true);
-  assert.equal(lock.step.label, '720p24');
-  assert.equal(lock.setViewers(2), false); // já no teto
+  assert.equal(lock.locked, true);
+  assert.equal(lock.setViewers(2), false); // contagem não muda degrau
+  assert.equal(lock.step.label, '1080p24'); // continua 1080p com 2 iPhones
+  // Calibração reabre no degrau atual: fps bom trava de novo em 1080p.
+  feed(lock, 24, 6, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  assert.equal(lock.step.label, '1080p24');
   lock.setManual(0);
   assert.equal(lock.setViewers(3), false); // manual manda
+  assert.equal(lock.step.label, '1080p30');
+});
+
+test('sufoco real com 2 espectadores desce pelo fps, não pela contagem', () => {
+  const lock = new QualityLock();
+  lock.reset(0);
+  lock.setViewers(2);
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.step.label, '1080p24');
+  // Cena de movimento sufocando de verdade: desce degrau a degrau.
+  feed(lock, 10, 6, { limitation: 'cpu', sourceFps: 24 });
+  assert.ok(lock.stepIndex >= 2, `devia ter descido, está em ${lock.step.label}`);
 });

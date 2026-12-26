@@ -15,9 +15,14 @@
 // - Estável por alguns segundos seguidos: TRAVA ali pelo resto da
 //   transmissão. Nunca sobe sozinho — era a subida que fazia oscilar
 //   e dropar o fps de novo.
-// - Travado, só desce em colapso grave e sustentado (ex.: entrou outro
-//   espectador, que é outra codificação no notebook fraco) e retrava
-//   no novo ponto. Cena parada nunca destrava nem desce.
+// - Travado, só desce em colapso grave e sustentado e retrava no
+//   novo ponto. Cena parada nunca destrava nem desce.
+// - SEM teto por número de espectadores, como no LOGE (que o Iego
+//   confirma que entregava imagem ótima no mesmo cenário): com 2
+//   iPhones o HAVEN forçava 720p24 antes de medir qualquer coisa, e
+//   720p ampliado pelo Preencher no iPhone é o borrão relatado em
+//   26/12/2026. Quem manda é o fps real medido: começa em 1080p30,
+//   desce rápido com prova de sufoco e trava no melhor degrau.
 // - Piso prático da calibração automática: 720p24. Abaixo dele há um
 //   degrau intermediário (640p24) e o 540p24. Colapso de movimento
 //   comprovado desce até lá rápido: fps estável vale mais que
@@ -65,7 +70,7 @@ export class QualityLock {
     this.nearCount = 0;
     this.collapseCount = 0;
     this.stressCount = 0;
-    this.grace = 2; // leituras de respiro após começar/trocar de degrau
+    this.grace = 1; // ~1,5 s de rampa do codificador, como no LOGE
   }
 
   get step() { return STEPS[this.stepIndex]; }
@@ -91,28 +96,29 @@ export class QualityLock {
   }
 
   /**
-   * Quantos espectadores: na malha cada um é uma codificação a mais
-   * no notebook fraco. Com 2+ assistindo, o teto automático cai para
-   * 720p24 — codificar 1080p duas vezes é o que derruba o fps em
-   * cena de movimento. Retorna true se precisou descer na hora.
+   * Quantos espectadores: registra, mas NÃO impõe teto — paridade
+   * com o LOGE ("sem desconto por espectador: quem manda é o fps
+   * medido"). O teto de 720p24 com 2+ espectadores era o borrão:
+   * a imagem nascia 720p e o Preencher ampliava no iPhone.
+   * Espectador novo durante a trava só reabre a calibração no
+   * degrau atual; descer exige fps desabando de verdade.
+   * Retorna sempre false: nenhum degrau muda só por contagem.
    */
   setViewers(count) {
+    const before = this.viewers;
     this.viewers = Math.max(1, count || 1);
-    if (this.manual || this.viewers < 2) return false;
-    const cap = AUTO_FLOOR; // 720p24
-    if (this.stepIndex >= cap) return false;
-    this.stepIndex = cap;
-    this.locked = false;
-    this.stableCount = 0;
-    this.collapseCount = 0;
-    this.stressCount = 0;
-    this.grace = 1;
-    return true;
+    if (!this.manual && this.viewers > before && this.locked) {
+      this.locked = false;
+      this.stableCount = 0;
+      this.collapseCount = 0;
+      this.grace = 1;
+    }
+    return false;
   }
 
-  #drop(emergency = false) {
+  #drop(emergency = false, steps = 1) {
     const floor = emergency ? STEPS.length - 1 : AUTO_FLOOR;
-    const next = Math.min(this.stepIndex + 1, floor);
+    const next = Math.min(this.stepIndex + steps, floor);
     if (next === this.stepIndex) {
       // Já está no piso (prático ou de emergência): trava aqui.
       this.locked = true;
@@ -199,7 +205,7 @@ export class QualityLock {
         return 'locked';
       }
       if (ratio < 0.4) this.collapseCount += 2;
-      else if (ratio < 0.65) this.collapseCount += 1;
+      else if (ratio < 0.6) this.collapseCount += 1; // limiar do LOGE
       else this.collapseCount = 0;
       // Prova curta e suficiente: ~2 s abaixo de 40% do alvo ou ~3 s
       // abaixo de 65%. Esperar 8 leituras a 6 fps é meio minuto de
@@ -233,33 +239,23 @@ export class QualityLock {
       return 'waiting';
     }
 
-    if (!stressed) {
-      // Sem limitação nenhuma e o codificador acompanhando a fonte:
-      // quem manda no ritmo é a fonte (ex.: filme a 24 fps num degrau
-      // de 30). A resolução está de pé; trava aqui em vez de descer.
-      this.stableCount += 1;
-      this.nearCount = 0;
-      if (this.stableCount >= STABLE_READINGS) {
-        this.locked = true;
-        return 'locked';
-      }
-      return 'stable';
-    }
+    // Sem o atalho "sem estresse trava aqui": filme a 24 fps num
+    // degrau de 30 desce para 1080p24 e trava lá, como no LOGE —
+    // o degrau tem que dizer a verdade sobre o ritmo da fonte.
 
     this.stableCount = 0;
+    // Calibração do LOGE, pela razão fps/alvo: desabando pula um
+    // degrau, abaixo do alvo desce já — sem esperar leituras extras
+    // com a imagem ruim no ar. A proteção de cena parada acima é o
+    // que o HAVEN acrescentou e fica.
+    if (ratio < 0.45) return this.#drop(this.stepIndex >= AUTO_FLOOR, 2);
     if (ratio < 0.75) {
-      // Queda clara e comprovada, sustentada por duas leituras:
-      // desce um degrau — nunca pula os intermediários (720p/864p são
-      // justamente o destino bom para o notebook fraco). No piso
-      // prático, só colapso sustentado por vários segundos abre o 540p.
       if (this.stepIndex >= AUTO_FLOOR) {
         this.collapseCount += ratio < 0.4 ? 2 : 1;
         if (this.collapseCount >= 4) return this.#drop(true);
         return 'waiting';
       }
-      this.stressCount += 1;
-      if (this.stressCount >= 2) return this.#drop();
-      return 'waiting';
+      return this.#drop();
     }
     // Perto, mas sem estabilizar, com estresse: duas leituras assim e
     // desce para o degrau do ritmo que o aparelho sustenta.

@@ -282,8 +282,8 @@ function handleMessage(msg) {
       renderPeople();
       for (const peer of msg.peers) applyVoiceMute(peer.id);
       renderStage();
-      // Entrou mais um espectador = mais uma codificação no
-      // notebook: o teto automático desce antes de o fps cair.
+      // Entrou mais um espectador: sem teto automático (paridade
+      // LOGE); a calibração reabre no degrau atual e o fps decide.
       if (isStreamer()
         && state.quality.setViewers(Math.max(1, state.peers.length - 1))) {
         mesh.applyStep(state.quality.step);
@@ -715,13 +715,13 @@ async function startStreaming(source, stream, title) {
   // Som do filme sem processamento de voz (ver audio.js): trilha,
   // efeitos e fundo inteiros, não só as vozes.
   for (const track of stream.getAudioTracks()) tuneFilmAudioTrack(track);
-  // Filme a 24 fps pede nitidez, não fluidez extra: 'motion' fazia
-  // o codificador sacrificar resolução para segurar quadro, e a
-  // imagem chegava lavada no iPhone. 'detail' preserva os pixels do
-  // degrau; se o notebook não sustentar, quem desce é a trava de
-  // qualidade, medindo o fps real (ver rtc.js/quality.js).
+  // Paridade com o LOGE, que entregava imagem ótima neste cenário:
+  // contentHint 'motion' (o padrão "Movimento" dele). 'detail' +
+  // maintain-resolution forçava o codificador a segurar pixel a
+  // qualquer custo no notebook fraco e a imagem chegava lavada;
+  // quem decide o degrau é a trava, medindo o fps real.
   for (const track of stream.getVideoTracks()) {
-    try { track.contentHint = 'detail'; } catch { /* navegador antigo */ }
+    try { track.contentHint = 'motion'; } catch { /* navegador antigo */ }
   }
   state.localStream = stream;
   state.localSource = source;
@@ -733,12 +733,10 @@ async function startStreaming(source, stream, title) {
     track.addEventListener('ended', () => { if (isStreamer()) stopStreaming(); });
   }
 
-  // Guia de streaming já nasce decodificando no notebook fraco:
-  // calibrar a partir de 864p24 evita o sufoco inicial de 1080p.
-  // Arquivo local é leve (decodificação por hardware, sem captura
-  // de guia) e pode mirar 1080p24. Com 2+ espectadores o teto
-  // automático é 720p24 (cada um é uma codificação a mais).
-  state.quality.reset(source === 'screen' ? 2 : 1);
+  // Como no LOGE: toda transmissão calibra do topo (1080p30) e
+  // desce rápido só com prova de sufoco, sem teto por espectador.
+  // Nascer em 864p e cair para 720p com 2 iPhones era o borrão.
+  state.quality.reset(0);
   state.quality.setViewers(Math.max(1, state.peers.length - 1));
   state.lastSample = null;
   await mesh.applyStep(state.quality.step);
@@ -876,11 +874,12 @@ $('share-screen').addEventListener('click', async () => {
     // Capturar maior e deixar o codificador reduzir para o degrau
     // (864p/720p) entrega imagem mais nítida que capturar já no
     // degrau — a redução acontece com todos os pixels da fonte.
-    // Fps de filme: 24 ideal, sem capturar 60 para jogar fora.
+    // Captura como no LOGE: 1080p ideal sem teto rígido, 30 fps
+    // ideal/máximo (filme a 24 continua vindo a 24 da fonte).
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: {
-        width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 },
-        frameRate: { ideal: 24, max: 30 },
+        width: { ideal: 1920 }, height: { ideal: 1080 },
+        frameRate: { ideal: 30, max: 30 },
         displaySurface: 'browser',
       },
       audio: FILM_AUDIO_CONSTRAINTS,
@@ -1504,7 +1503,7 @@ qualitySelect.addEventListener('change', async () => {
 
 $('quality-recalibrate').addEventListener('click', async () => {
   if (!isStreamer()) return;
-  state.quality.reset(state.localSource === 'screen' ? 2 : 1);
+  state.quality.reset(0); // recalibra do topo, como no LOGE
   state.quality.setViewers(Math.max(1, state.peers.length - 1));
   qualitySelect.value = 'auto';
   await mesh.applyStep(state.quality.step);
