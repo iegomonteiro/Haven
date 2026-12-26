@@ -72,6 +72,8 @@ const state = {
   viewerWatchTimer: null, // vigia vídeo preto no espectador (iPhone)
   viewerBlackSince: 0,
   viewerNudgedAt: 0,
+  viewerAttempts: 0, // degraus de recuperação já tentados neste preto
+  viewerLastActionAt: 0,
 };
 
 const isStreamer = () => state.streamerId && state.streamerId === state.selfId;
@@ -263,6 +265,7 @@ function handleMessage(msg) {
         toast('Reconectado à sala.');
       }
       if (state.stream) recordSessionOnce();
+      if (state.stream && !isStreamer()) startViewerWatch();
       break;
     }
 
@@ -344,6 +347,13 @@ function handleMessage(msg) {
       // (troca de faixa no mesmo sender não dispara ontrack de novo).
       if (!isStreamer() && state.remoteFilm?.peerId === msg.streamerId) {
         attachFilmStream(state.remoteFilm.peerId, state.remoteFilm.stream);
+      } else if (!isStreamer()) {
+        // Anúncio sem faixa ainda: o vigia nasce agora, não só no
+        // ontrack — se a negociação travar, ele empurra sozinho
+        // em vez de esperar uma faixa que nunca chega.
+        state.viewerAttempts = 0;
+        state.viewerBlackSince = 0;
+        startViewerWatch();
       }
       renderPeople();
       renderStage();
@@ -1254,7 +1264,17 @@ function attachFilmStream(peerId, stream) {
   // pega (quem entrou na sala já tocou na tela).
   video.muted = true;
   video.play()
-    .then(() => { video.muted = state.filmMuted; })
+    .then(() => {
+      video.muted = state.filmMuted;
+      // Desmutar sem gesto pode pausar no iOS: se pausou, volta
+      // mudo tocando e oferece o gesto mínimo de liberar o som,
+      // em vez de preto e sem som depois de recomeçar.
+      if (!state.filmMuted && video.paused) {
+        video.muted = true;
+        video.play().catch(() => {});
+        $('btn-unlock-audio').hidden = false;
+      }
+    })
     .catch(() => { video.muted = true; video.play().catch(() => {}); });
   renderStage();
   startViewerWatch();
@@ -1279,6 +1299,9 @@ function handleRemoteStream(peerId, stream, track) {
     }
     if (track) {
       track.onunmute = () => { if (!isStreamer()) video.play().catch(() => {}); };
+      // Faixa que morre no meio (parar/recomeçar do outro lado):
+      // o vigia percebe e recupera, sem esperar ontrack novo.
+      track.onended = () => { if (!isStreamer()) startViewerWatch(); };
     }
     return;
   }
@@ -1413,52 +1436,71 @@ function clearRemoteStage() {
 
 // Vigia do espectador: transmissão anunciada mas nenhum quadro
 // decodificado no iPhone (videoWidth 0 / readyState baixo / faixa
-// muda) por alguns segundos = vídeo preto. Recupera em escada, sem
-// atrapalhar quem transmite: 1) reanexa e dá play de novo;
-// 2) empurrão de renegociação (quadro-chave novo), no máximo 1×/30s.
-// Filme pausado não dispara: quadro pausado continua decodificado.
+// muda / faixa que nunca chegou) = tela preta. Recupera em escada
+// espaçada e SEM desistir, até entrar: reanexar o fluxo, empurrão
+// de renegociação (quadro-chave novo), e repetir alternando a
+// cada ~12s enquanto estiver preto. A escada anterior tinha um
+// defeito fatal: reanexar reiniciava o relógio do preto, então o
+// empurrão de renegociação nunca disparava — um iPhone ficava
+// preto para sempre enquanto o outro recebia normal. Filme
+// pausado não dispara: quadro pausado continua decodificado.
 function startViewerWatch() {
   if (state.viewerWatchTimer) return;
-  state.viewerBlackSince = 0;
-  state.viewerWatchTimer = setInterval(async () => {
-    if (isStreamer() || !someoneStreaming() || !state.remoteFilm) {
+  state.viewerWatchTimer = setInterval(() => {
+    if (isStreamer() || !someoneStreaming()) {
       stopViewerWatch();
       return;
     }
-    const track = state.remoteFilm.stream.getVideoTracks()[0];
-    const hasFrame = video.videoWidth > 0 && video.readyState >= 2 && !video.paused;
-    if (hasFrame && track && !track.muted) {
+    const stream = state.remoteFilm?.stream ?? null;
+    const track = stream?.getVideoTracks()[0] ?? null;
+    const audioTrack = stream?.getAudioTracks()[0] ?? null;
+    const hasFrame = Boolean(stream) && video.videoWidth > 0
+      && video.readyState >= 2 && !video.paused;
+    const healthy = hasFrame && track && !track.muted && !track.ended
+      && (!audioTrack || (!audioTrack.muted && !audioTrack.ended));
+    if (healthy) {
       state.viewerBlackSince = 0;
+      state.viewerAttempts = 0;
       return;
     }
     if (state.playback && state.playback.playing === false && video.videoWidth > 0) return;
     const now = Date.now();
     if (!state.viewerBlackSince) { state.viewerBlackSince = now; return; }
     const blackFor = now - state.viewerBlackSince;
-    if (blackFor >= 4000 && blackFor < 10000) {
+    const sinceAction = now - state.viewerLastActionAt;
+    // Degraus: 4s reanexa, 10s renegocia, depois alterna a cada
+    // 12s sem limite de tentativas — preto nunca é estado final.
+    const due = state.viewerAttempts === 0 ? blackFor >= 4000
+      : state.viewerAttempts === 1 ? blackFor >= 10000
+        : sinceAction >= 12000;
+    if (!due) return;
+    state.viewerAttempts += 1;
+    state.viewerLastActionAt = now;
+    const nudge = state.viewerAttempts % 2 === 0 || !stream;
+    if (nudge) {
+      state.viewerNudgedAt = now;
+      const peerId = state.remoteFilm?.peerId ?? state.streamerId;
+      if (peerId && mesh.nudgePeer(peerId)) {
+        toast('O vídeo não chegou aqui — reconectando a imagem…');
+      }
+    } else {
       // Reanexar o mesmo fluxo acorda o decoder do Safari.
-      const { stream } = state.remoteFilm;
       if (video.srcObject === stream) video.srcObject = null;
       video.srcObject = stream;
       video.muted = true;
       video.play()
         .then(() => { video.muted = state.filmMuted; })
         .catch(() => {});
-      state.viewerBlackSince = now - 6000; // próximo degrau em ~4s
-    } else if (blackFor >= 10000 && now - state.viewerNudgedAt > 30_000) {
-      state.viewerNudgedAt = now;
-      state.viewerBlackSince = now;
-      if (mesh.nudgePeer(state.remoteFilm.peerId)) {
-        toast('O vídeo não chegou aqui — reconectando a imagem…');
-      }
     }
-  }, 2000);
+  }, 1000);
 }
 
 function stopViewerWatch() {
   clearInterval(state.viewerWatchTimer);
   state.viewerWatchTimer = null;
   state.viewerBlackSince = 0;
+  state.viewerAttempts = 0;
+  state.viewerLastActionAt = 0;
 }
 
 // Voltar do segundo plano no iPhone pausa o elemento: retoma sozinho.

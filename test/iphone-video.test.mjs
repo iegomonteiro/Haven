@@ -55,13 +55,14 @@ test('espectador nasce mudo para o iOS tocar, desmuta no play', () => {
   assert.match(app, /video\.muted = true;\s*\n\s*video\.play\(\)/);
 });
 
-test('vigia de vídeo preto recupera em escada, sem loop', () => {
+test('vigia de vídeo preto recupera em escada espaçada, sem desistir', () => {
   assert.match(app, /function startViewerWatch/);
-  assert.match(app, /mesh\.nudgePeer\(state\.remoteFilm\.peerId\)/);
-  assert.match(app, /30_000/); // empurrão no máximo 1×/30s
+  assert.match(app, /mesh\.nudgePeer\(peerId\)/);
+  assert.match(app, /viewerAttempts/);
   assert.match(rtc, /restartIce\(\)/);
 });
 
-test('calar o vídeo cala o sender de vídeo, não o de áudio', () => {
-  assert.match(rtc, /#swapTrack\(entry, 'film', null, kind\)/);
+test('parar remove as faixas do filme, recomeçar readiciona (LOGE)', () => {
+  assert.match(rtc, /#removeFilmSenders\(entry\)/);
+  assert.match(rtc, /removeTrack\(sender\)/);
 });

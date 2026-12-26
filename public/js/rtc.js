@@ -75,7 +75,7 @@ export class RtcMesh {
 
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     // Negociação perfeita: quem tem o id menor é "educado" e cede em colisão.
-    entry = { pc, polite: this.selfId < peerId, makingOffer: false, ignoreOffer: false, senders: {}, restartTimer: null, restarts: 0 };
+    entry = { pc, polite: this.selfId < peerId, makingOffer: false, ignoreOffer: false, senders: {}, restartTimer: null, restarts: 0, negotiationPending: false };
     this.peers.set(peerId, entry);
 
     pc.onicecandidate = ({ candidate }) => {
@@ -88,13 +88,14 @@ export class RtcMesh {
       const stream = streams[0] ?? new MediaStream([track]);
       this.onRemoteStream(peerId, stream, track);
     };
-    pc.onnegotiationneeded = async () => {
-      try {
-        entry.makingOffer = true;
-        await this.#setLocal(pc, 'offer');
-        this.sendSignal(peerId, { description: pc.localDescription });
-      } catch { /* renegociação seguinte resolve */ } finally {
-        entry.makingOffer = false;
+    pc.onnegotiationneeded = () => { this.#negotiate(peerId, entry); };
+    pc.onsignalingstatechange = () => {
+      // Negociação que ficou pendurada numa colisão (glare) retoma
+      // assim que o estado estabiliza — sem isto um dos iPhones
+      // ficava preto para sempre enquanto o outro recebia normal:
+      // a oferta dele foi ignorada e ninguém tentava de novo.
+      if (pc.signalingState === 'stable' && entry.negotiationPending) {
+        this.#negotiate(peerId, entry);
       }
     };
     pc.onconnectionstatechange = () => {
@@ -124,6 +125,37 @@ export class RtcMesh {
     return entry;
   }
 
+  /**
+   * Oferta com fila: se já há negociação em andamento (ou colisão
+   * com a oferta do outro lado), marca pendente e tenta de novo
+   * quando estabilizar, em vez de descartar o pedido. Descartar
+   * era deixar um par sem a faixa nova para sempre.
+   */
+  async #negotiate(peerId, entry) {
+    const { pc } = entry;
+    if (entry.makingOffer || pc.signalingState !== 'stable') {
+      entry.negotiationPending = true;
+      return;
+    }
+    entry.negotiationPending = false;
+    try {
+      entry.makingOffer = true;
+      await this.#setLocal(pc, 'offer');
+      this.sendSignal(peerId, { description: pc.localDescription });
+    } catch {
+      entry.negotiationPending = true; // tenta de novo ao estabilizar
+    } finally {
+      entry.makingOffer = false;
+      if (entry.negotiationPending && pc.signalingState === 'stable') {
+        // Respiro curto para não girar em loop apertado se a
+        // oferta estiver falhando repetido.
+        setTimeout(() => {
+          if (this.peers.get(peerId) === entry) this.#negotiate(peerId, entry);
+        }, 500);
+      }
+    }
+  }
+
   #dropPeer(peerId) {
     const entry = this.peers.get(peerId);
     if (!entry) return;
@@ -151,6 +183,9 @@ export class RtcMesh {
         if (data.description.type === 'offer') {
           await this.#setLocal(pc, 'answer');
           this.sendSignal(from, { description: pc.localDescription });
+        }
+        if (entry.negotiationPending && pc.signalingState === 'stable') {
+          this.#negotiate(from, entry);
         }
       } else if (data.candidate) {
         try { await pc.addIceCandidate(data.candidate); } catch { if (!entry.ignoreOffer) throw new Error('ice'); }
@@ -232,19 +267,69 @@ export class RtcMesh {
     } catch { /* sem preferência, o navegador escolhe */ }
   }
 
-  /** Publica (ou troca) o fluxo da transmissão para todo mundo. */
+  /** Remove os senders do filme de um par (renegocia). */
+  #removeFilmSenders(entry) {
+    for (const kind of ['video', 'audio']) {
+      const sender = entry.senders[`film-${kind}`];
+      if (!sender) continue;
+      try { entry.pc.removeTrack(sender); } catch { /* já removido */ }
+      delete entry.senders[`film-${kind}`];
+    }
+  }
+
+  /**
+   * Publica (ou troca) o fluxo da transmissão para todo mundo.
+   *
+   * Ciclo de vida igual ao do LOGE, que funcionava neste cenário:
+   * parar REMOVE as faixas e recomeçar READICIONA, renegociando.
+   * A versão anterior só trocava a faixa no mesmo sender
+   * (replaceTrack null -> faixa nova) sem renegociar: no Safari do
+   * iPhone a faixa remota ficava muda/preta para sempre depois de
+   * parar e recomeçar — os dois iPhones pretos e sem som, sem
+   * ontrack novo e sem quadro-chave novo. Com remove/add, cada
+   * transmissão nova chega como faixa nova nos dois aparelhos.
+   *
+   * Troca de faixa DENTRO da mesma transmissão (áudio PT-BR do
+   * arquivo) continua por replaceTrack, sem derrubar o vídeo; se
+   * o replaceTrack recusar, cai para remove/add em vez de falhar
+   * em silêncio com o sender vazio.
+   */
   setLocalStream(stream) {
+    const previous = this.localStream;
     this.localStream = stream;
     if (stream) this.filmStreamId = stream.id;
-    for (const entry of this.peers.values()) {
-      const tracks = stream?.getTracks() ?? [];
-      const kinds = new Set(tracks.map((t) => t.kind));
-      // Faixas que sumiram (ex.: guia sem áudio) calam no sender.
-      for (const kind of ['video', 'audio']) {
-        if (!kinds.has(kind)) this.#swapTrack(entry, 'film', null, kind);
+    for (const [peerId, entry] of this.peers) {
+      if (stream && previous === stream) {
+        for (const kind of ['video', 'audio']) {
+          const desired = stream.getTracks().find((t) => t.kind === kind) ?? null;
+          const sender = entry.senders[`film-${kind}`];
+          if (!desired) {
+            if (sender) {
+              try { entry.pc.removeTrack(sender); } catch { /* já removido */ }
+              delete entry.senders[`film-${kind}`];
+            }
+          } else if (!sender) {
+            this.#addStream(entry, stream, 'film', [desired]);
+          } else if (sender.track !== desired) {
+            sender.replaceTrack(desired).then(() => {
+              if (desired.kind === 'audio') this.#tuneAudioSender(sender, 'film');
+            }).catch(() => {
+              // replaceTrack recusado não pode deixar o sender
+              // vazio em silêncio: remove e readiciona (renegocia).
+              if (this.peers.get(peerId) !== entry) return;
+              try { entry.pc.removeTrack(sender); } catch { /* já removido */ }
+              delete entry.senders[`film-${kind}`];
+              if (this.localStream === stream) {
+                this.#addStream(entry, stream, 'film', [desired]);
+              }
+            });
+          }
+        }
+        continue;
       }
-      const missing = tracks.filter((track) => !this.#swapTrack(entry, 'film', track));
-      if (missing.length && stream) this.#addStream(entry, stream, 'film', missing);
+      // Transmissão nova ou parada: ciclo completo remove/add.
+      this.#removeFilmSenders(entry);
+      if (stream) this.#addStream(entry, stream, 'film');
     }
   }
 
