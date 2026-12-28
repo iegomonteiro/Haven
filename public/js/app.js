@@ -74,6 +74,9 @@ const state = {
   viewerNudgedAt: 0,
   viewerAttempts: 0, // degraus de recuperação já tentados neste preto
   viewerLastActionAt: 0,
+  viewerBlackStreak: 0, // segundos seguidos de quadro preto amostrado
+  viewerLastDecoded: null, // framesDecoded da última leitura do vigia
+  sourceBlack: false, // fonte preta anunciada por quem transmite
 };
 
 const isStreamer = () => state.streamerId && state.streamerId === state.selfId;
@@ -361,6 +364,7 @@ function handleMessage(msg) {
       break;
 
     case 'stream-stopped':
+      state.sourceBlack = false;
       mesh.setFilmStreamId(null);
       if (!isStreamer()) clearRemoteStage();
       state.streamerId = null;
@@ -377,6 +381,21 @@ function handleMessage(msg) {
 
     case 'quality':
       if (!isStreamer()) renderQualityInfo(msg);
+      break;
+
+    case 'refresh-video':
+      // Um espectador está preto e pediu quadro-chave novo: sender
+      // de vídeo novo só para ele, sem tocar no áudio nem nos outros.
+      if (isStreamer() && mesh.refreshVideo(msg.from)) {
+        mesh.applyStep(state.quality.step).catch(() => {});
+      }
+      break;
+
+    case 'source-black':
+      state.sourceBlack = Boolean(msg.black);
+      if (!isStreamer() && state.sourceBlack) {
+        toast('A imagem está preta na fonte, no notebook de quem transmite — não é o seu aparelho.');
+      }
       break;
 
     default:
@@ -719,8 +738,8 @@ for (const [id, delta] of [['btn-zoom-out', -0.03], ['btn-zoom-in', 0.03]]) {
 }
 // Girar o iPhone, entrar/sair da tela cheia ou o quadro mudar de
 // tamanho recalcula o zoom na hora.
-window.addEventListener('resize', applyDisplayMode);
-window.addEventListener('orientationchange', () => setTimeout(applyDisplayMode, 60));
+window.addEventListener('resize', () => { updateImmersiveRotation(); applyDisplayMode(); });
+window.addEventListener('orientationchange', () => setTimeout(() => { updateImmersiveRotation(); applyDisplayMode(); }, 60));
 video.addEventListener('resize', applyDisplayMode);
 video.addEventListener('loadedmetadata', applyDisplayMode);
 
@@ -845,37 +864,43 @@ function guardSystemAudio(stream) {
 function watchBlackCapture(stream, surface) {
   clearInterval(state.blackWatchTimer);
   let streak = 0;
-  let samples = 0;
+  let warned = false;
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 36;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  // Vigia a transmissão INTEIRA, não só o começo: a captura pode
+  // ficar preta no meio (trocar de guia, reprodutor em tela cheia,
+  // proteção do streaming) e antes o vigia já tinha parado de
+  // olhar — a sala ficava preta sem ninguém avisar. Avisa uma vez
+  // por episódio de preto, anuncia para a sala, e quando a imagem
+  // volta anuncia também, para o aviso não ficar mentindo.
   state.blackWatchTimer = setInterval(() => {
     if (state.localStream !== stream || !isStreamer()) {
       clearInterval(state.blackWatchTimer);
       state.blackWatchTimer = null;
       return;
     }
-    samples += 1;
-    if (samples > 25) { // passou do começo sem preto: para de vigiar
-      clearInterval(state.blackWatchTimer);
-      state.blackWatchTimer = null;
-      return;
-    }
     if (!video.videoWidth || video.readyState < 2) return;
+    let black = false;
     try {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      streak = isBlackFrame(data) ? streak + 1 : 0;
+      black = isBlackFrame(data);
     } catch {
-      streak = 0; // canvas bloqueado: não inventa diagnóstico
+      black = false; // canvas bloqueado: não inventa diagnóstico
     }
-    if (streak >= 4) {
-      clearInterval(state.blackWatchTimer);
-      state.blackWatchTimer = null;
+    streak = black ? streak + 1 : 0;
+    if (streak >= 4 && !warned) {
+      warned = true;
+      send({ type: 'source-black', black: true });
       toast(surface === 'window'
         ? 'A janela do reprodutor está vindo preta para a sala. Compartilha a tela inteira, ou usa "Transmitir um arquivo".'
         : 'A captura está vindo preta para a sala. Se for reprodutor de mídia, usa "Transmitir um arquivo" — é direto e mais leve.');
+    } else if (!black && warned) {
+      warned = false;
+      send({ type: 'source-black', black: false });
+      toast('A imagem voltou na captura.');
     }
   }, 1000);
 }
@@ -1215,35 +1240,56 @@ $('btn-mute').addEventListener('click', () => {
 });
 
 // ------------------------------------------------------------ tela cheia
-// iPhone: modo imersivo próprio (o Safari não dá tela cheia comum).
-// Onde o navegador permite, usa a tela cheia nativa e trava a rotação.
+// Tocar em tela cheia já vira para paisagem sozinho, sem girar o
+// iPhone na mão. Onde o navegador permite, tela cheia nativa +
+// trava de orientação. No iOS (sem fullscreen de elemento nem
+// trava), o modo imersivo do LOGE: palco fixo girado 90° por CSS
+// quando o aparelho está em retrato e o vídeo é paisagem — o filme
+// preenche a tela deitado mesmo com a rotação travada. Se a pessoa
+// girar o aparelho de verdade, o giro CSS sai sozinho. Sair volta
+// ao normal. Vale para quem assiste e para quem transmite no
+// celular; o palco continua limpo, sem pausa.
+function updateImmersiveRotation() {
+  const stage = $('stage');
+  const portrait = window.innerHeight > window.innerWidth;
+  const landscapeVideo = !video.videoWidth || video.videoWidth >= video.videoHeight;
+  const smallScreen = Math.min(window.innerWidth, window.innerHeight) <= 860;
+  stage.classList.toggle('immersive-rotated',
+    stage.classList.contains('immersive') && portrait && landscapeVideo && smallScreen
+    && !document.fullscreenElement);
+}
+
 $('btn-fullscreen').addEventListener('click', async () => {
   const stage = $('stage');
   if (stage.classList.contains('immersive')) return exitImmersive();
   if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
 
   stage.classList.add('immersive');
+  updateImmersiveRotation();
   applyDisplayMode();
   showControls();
   try {
     await stage.requestFullscreen?.();
     await screen.orientation?.lock?.('landscape').catch(() => {});
-  } catch { /* imersivo próprio já resolve no iPhone */ }
+  } catch { /* imersivo girado já resolve no iPhone */ }
+  updateImmersiveRotation();
+  applyDisplayMode();
 });
 
 function exitImmersive() {
-  $('stage').classList.remove('immersive');
+  $('stage').classList.remove('immersive', 'immersive-rotated');
   applyDisplayMode();
   $('controls').classList.remove('idle');
   screen.orientation?.unlock?.();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 document.addEventListener('fullscreenchange', () => {
-  applyDisplayMode();
   if (!document.fullscreenElement && $('stage').classList.contains('immersive')
       && matchMedia('(pointer: fine)').matches) {
-    $('stage').classList.remove('immersive');
+    $('stage').classList.remove('immersive', 'immersive-rotated');
   }
+  updateImmersiveRotation();
+  applyDisplayMode();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('stage').classList.contains('immersive')) exitImmersive();
@@ -1434,19 +1480,41 @@ function clearRemoteStage() {
   $('quality-info').hidden = true;
 }
 
-// Vigia do espectador: transmissão anunciada mas nenhum quadro
-// decodificado no iPhone (videoWidth 0 / readyState baixo / faixa
-// muda / faixa que nunca chegou) = tela preta. Recupera em escada
-// espaçada e SEM desistir, até entrar: reanexar o fluxo, empurrão
-// de renegociação (quadro-chave novo), e repetir alternando a
-// cada ~12s enquanto estiver preto. A escada anterior tinha um
-// defeito fatal: reanexar reiniciava o relógio do preto, então o
-// empurrão de renegociação nunca disparava — um iPhone ficava
-// preto para sempre enquanto o outro recebia normal. Filme
-// pausado não dispara: quadro pausado continua decodificado.
+// Vigia do espectador: transmissão ativa mas palco preto no iPhone
+// se recupera sozinho, sem desistir. Preto tem três caras e o vigia
+// enxerga as três:
+// 1) nenhum quadro decodificado (videoWidth 0, faixa muda/ausente);
+// 2) quadro decodificado mas PRETO amostrado no elemento, com
+//    framesDecoded quase parado — assinatura do filme pausado cujo
+//    quadro-chave este aparelho perdeu: o codificador manda ~1
+//    quadro/s e nenhum quadro-chave novo, então o preto não se
+//    cura sozinho esperando. Cena escura de verdade decodifica
+//    24 quadros/s e não dispara; quadro pausado visível não é preto
+//    amostrado e também não dispara — pausado tem que mostrar o
+//    quadro parado do filme, nunca preto;
+// 3) faixa de áudio do filme muda/morta com o vídeo de pé.
+// Escada: reanexar o fluxo (acorda o decoder do Safari), pedir
+// quadro-chave novo a quem transmite (sender de vídeo novo só para
+// este aparelho) + ICE restart, e repetir alternando a cada ~8s
+// enquanto estiver preto. Preto nunca é estado final.
+function sampleStageBlack() {
+  if (!video.videoWidth || video.readyState < 2) return null;
+  try {
+    const canvas = sampleStageBlack.canvas ??= document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 36;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return isBlackFrame(data);
+  } catch {
+    return null; // canvas bloqueado: não inventa diagnóstico
+  }
+}
+
 function startViewerWatch() {
   if (state.viewerWatchTimer) return;
-  state.viewerWatchTimer = setInterval(() => {
+  state.viewerWatchTimer = setInterval(async () => {
     if (isStreamer() || !someoneStreaming()) {
       stopViewerWatch();
       return;
@@ -1456,34 +1524,66 @@ function startViewerWatch() {
     const audioTrack = stream?.getAudioTracks()[0] ?? null;
     const hasFrame = Boolean(stream) && video.videoWidth > 0
       && video.readyState >= 2 && !video.paused;
-    const healthy = hasFrame && track && !track.muted && !track.ended
+    const trackOk = Boolean(track) && !track.muted && !track.ended
       && (!audioTrack || (!audioTrack.muted && !audioTrack.ended));
+
+    // Quadro preto amostrado + decodificação quase parada. Com o
+    // filme andando, mesmo cena escura decodifica dezenas de
+    // quadros por segundo; pausado/preto travado, ~0-1.
+    let blackStuck = false;
+    if (hasFrame && trackOk) {
+      const black = sampleStageBlack();
+      const peerId = state.remoteFilm?.peerId ?? state.streamerId;
+      const stats = peerId ? await mesh.readReceiveStats(peerId).catch(() => null) : null;
+      const decoded = stats?.framesDecoded ?? null;
+      const decodedDelta = decoded !== null && state.viewerLastDecoded !== null
+        ? decoded - state.viewerLastDecoded
+        : null;
+      if (decoded !== null) state.viewerLastDecoded = decoded;
+      if (black && (decodedDelta === null || decodedDelta <= 2)) {
+        state.viewerBlackStreak += 1;
+      } else {
+        state.viewerBlackStreak = 0;
+      }
+      blackStuck = state.viewerBlackStreak >= 3;
+    } else {
+      state.viewerBlackStreak = 0;
+      state.viewerLastDecoded = null;
+    }
+
+    const healthy = hasFrame && trackOk && !blackStuck;
     if (healthy) {
       state.viewerBlackSince = 0;
       state.viewerAttempts = 0;
       return;
     }
-    if (state.playback && state.playback.playing === false && video.videoWidth > 0) return;
+    // Fonte preta anunciada: quem tem que agir é quem transmite;
+    // renegociar daqui não conserta captura morta.
+    if (state.sourceBlack && hasFrame) return;
     const now = Date.now();
     if (!state.viewerBlackSince) { state.viewerBlackSince = now; return; }
     const blackFor = now - state.viewerBlackSince;
     const sinceAction = now - state.viewerLastActionAt;
-    // Degraus: 4s reanexa, 10s renegocia, depois alterna a cada
-    // 12s sem limite de tentativas — preto nunca é estado final.
-    const due = state.viewerAttempts === 0 ? blackFor >= 4000
-      : state.viewerAttempts === 1 ? blackFor >= 10000
-        : sinceAction >= 12000;
+    // Degraus: 3s reanexa, 7s pede quadro-chave + renegocia,
+    // depois alterna a cada 8s sem limite de tentativas.
+    const due = state.viewerAttempts === 0 ? blackFor >= 3000
+      : state.viewerAttempts === 1 ? blackFor >= 7000
+        : sinceAction >= 8000;
     if (!due) return;
     state.viewerAttempts += 1;
     state.viewerLastActionAt = now;
-    const nudge = state.viewerAttempts % 2 === 0 || !stream;
-    if (nudge) {
+    state.viewerBlackStreak = 0;
+    state.viewerLastDecoded = null;
+    const refresh = state.viewerAttempts % 2 === 0 || !stream;
+    if (refresh) {
+      // Quadro-chave novo de quem transmite (o que cura o preto do
+      // filme pausado) e ICE restart como empurrão extra.
+      send({ type: 'refresh-video' });
       state.viewerNudgedAt = now;
       const peerId = state.remoteFilm?.peerId ?? state.streamerId;
-      if (peerId && mesh.nudgePeer(peerId)) {
-        toast('O vídeo não chegou aqui — reconectando a imagem…');
-      }
-    } else {
+      if (peerId) mesh.nudgePeer(peerId);
+      if (state.viewerAttempts === 2) toast('O vídeo não chegou aqui — pedindo a imagem de novo…');
+    } else if (stream) {
       // Reanexar o mesmo fluxo acorda o decoder do Safari.
       if (video.srcObject === stream) video.srcObject = null;
       video.srcObject = stream;
@@ -1501,6 +1601,8 @@ function stopViewerWatch() {
   state.viewerBlackSince = 0;
   state.viewerAttempts = 0;
   state.viewerLastActionAt = 0;
+  state.viewerBlackStreak = 0;
+  state.viewerLastDecoded = null;
 }
 
 // Voltar do segundo plano no iPhone pausa o elemento: retoma sozinho.
@@ -1582,7 +1684,7 @@ function sourcePaused() {
   if (!isStreamer()) return false;
   if (state.localSource === 'screen') {
     const track = state.localStream?.getVideoTracks()[0];
-    return track ? !track.enabled : false;
+    return track ? (!track.enabled || track.muted) : false;
   }
   return video.paused;
 }
@@ -1597,15 +1699,16 @@ function startStatsLoop() {
       return;
     }
     state.lastSample = reading.sample;
+    if (reading.first) { renderQualityInfo(); return; }
     const paused = sourcePaused();
     // Cena parada: fonte entregando quase nada e nenhuma limitação.
     // O codificador pula quadro porque não há quadro novo — isso não
     // é travamento e não pode derrubar a calibração (foi o que travou
     // o filme em 540p com ele pausado).
-    const still = !paused
-      && reading.limitation === 'none'
-      && reading.fps < 4
-      && (reading.sourceFps === null || reading.sourceFps < 4);
+    // Fps codificado quase zero com a fonte de pé é quadro parado
+    // (filme pausado na guia entrega o mesmo quadro; o codificador
+    // pula os repetidos), não importa o sourceFps da captura.
+    const still = !paused && reading.fps < 4;
     state.lastStats = { ...reading, paused, static: still };
 
     const before = state.quality.stepIndex;

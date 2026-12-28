@@ -66,3 +66,32 @@ test('parar remove as faixas do filme, recomeçar readiciona (LOGE)', () => {
   assert.match(rtc, /#removeFilmSenders\(entry\)/);
   assert.match(rtc, /removeTrack\(sender\)/);
 });
+
+// Regressão de 27/12/2026 21:58: filme pausado, palco preto no
+// iPhone. O vigia só olhava videoWidth/readyState: quadro preto
+// decodificado passava como saudável e ninguém pedia quadro-chave
+// novo — com a fonte parada o codificador não manda um sozinho.
+test('vigia amostra o quadro preto e pede quadro-chave a quem transmite', () => {
+  assert.match(app, /function sampleStageBlack/);
+  assert.match(app, /isBlackFrame\(data\)/);
+  assert.match(app, /readReceiveStats\(peerId\)/);
+  assert.match(app, /send\(\{ type: 'refresh-video' \}\)/);
+  assert.match(app, /mesh\.refreshVideo\(msg\.from\)/);
+  assert.match(rtc, /refreshVideo\(peerId\)/);
+  assert.match(rtc, /removeTrack\(sender\)/);
+});
+
+test('captura preta é vigiada a transmissão inteira e anunciada à sala', () => {
+  assert.doesNotMatch(app, /samples > 25/);
+  assert.match(app, /type: 'source-black', black: true/);
+  assert.match(app, /type: 'source-black', black: false/);
+});
+
+test('tela cheia vira para paisagem sozinha no iPhone em retrato', () => {
+  const css = readFileSync(new URL('../public/css/style.css', import.meta.url), 'utf8');
+  assert.match(app, /immersive-rotated/);
+  assert.match(app, /updateImmersiveRotation/);
+  assert.match(css, /\.stage\.immersive\.immersive-rotated/);
+  assert.match(css, /rotate\(90deg\)/);
+  assert.match(css, /width: 100dvh; height: 100dvw/);
+});

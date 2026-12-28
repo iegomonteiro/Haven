@@ -13,8 +13,8 @@ const css = readFileSync(new URL('../public/css/style.css', import.meta.url), 'u
 const design = readFileSync(new URL('../public/js/design.js', import.meta.url), 'utf8');
 
 test('marcador do design v3 nas duas páginas', () => {
-  assert.match(home, /data-design="haven-app-v3"/);
-  assert.match(room, /data-design="haven-app-v3"/);
+  assert.match(home, /data-design="haven-app-v4"/);
+  assert.match(room, /data-design="haven-app-v4"/);
 });
 
 test('home é app: menu inferior, Transmitir no centro, abas', () => {

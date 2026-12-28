@@ -70,7 +70,7 @@ export class QualityLock {
     this.nearCount = 0;
     this.collapseCount = 0;
     this.stressCount = 0;
-    this.grace = 1; // ~1,5 s de rampa do codificador, como no LOGE
+    this.grace = 2; // rampa do codificador/captura: leitura daqui não derruba
   }
 
   get step() { return STEPS[this.stepIndex]; }
@@ -130,7 +130,7 @@ export class QualityLock {
     this.nearCount = 0;
     this.collapseCount = 0;
     this.stressCount = 0;
-    this.grace = 1;
+    this.grace = 0; // codificador já andando: sem nova rampa a cada degrau
     return 'dropped';
   }
 
@@ -170,26 +170,44 @@ export class QualityLock {
     // ficando para trás. Fps baixo sem nada disso é a fonte parada.
     const limited = limitation === 'cpu' || limitation === 'bandwidth';
     const encodeHeavy = encodeMs !== null && fps >= 3 && encodeMs > (1000 / target) * 1.15;
-    const encoderBehind = sourceFps !== null && sourceFps >= target * 0.75 && ratio < 0.75;
+    // Fonte entregando e codificador atrás só prova sufoco com o
+    // filme ANDANDO (fps >= 4). Com o filme pausado na guia, a
+    // captura continua entregando o quadro parado na taxa da tela
+    // (sourceFps alto) e o codificador pula os repetidos: 1 fps
+    // codificado com sourceFps 30 é pausa, não colapso. Era essa
+    // leitura que despencava a calibração até 540p24 travada com o
+    // filme pausado (print de 27/12/2026: 580×272 · 1 fps).
+    const encoderBehind = fps >= 4 && sourceFps !== null
+      && sourceFps >= target * 0.75 && ratio < 0.75;
     // Quadros descartados / tempo em limitação de CPU no último
     // segundo: prova direta de sufoco, mesmo sem o reason acender.
-    const discarding = (signals?.discarded ?? 0) > 0 || (signals?.cpuMs ?? 0) > 200;
+    // Um quadro descartado isolado não prova nada.
+    const discarded = signals?.discarded ?? 0;
+    const cpuMs = signals?.cpuMs ?? 0;
+    const discarding = discarded >= 3 || cpuMs > 200;
     // Colapso de movimento: fps intermediário sustentado. Cena parada
     // entrega 0–3 fps; 6–12 fps com o filme andando é a captura da
     // guia saturada (a fonte só entrega o que sobra, então sourceFps
     // cai junto e o reason fica 'none'). Sem isto a trava ficava
     // presa em 720p a 6 fps achando que era cena estática.
     const motionCollapse = fps >= 4 && ratio < 0.65;
-    const stressed = !hasSignals || limited || encodeHeavy || encoderBehind
-      || discarding || motionCollapse;
+    // Fps quase zero só é colapso com prova forte E combinada:
+    // limitação reportada junto de codificação lenta/descartes, ou
+    // descarte maciço. Limitação sozinha pode ser resíduo do
+    // segundo anterior; quadro parado codifica barato e não descarta.
+    const lowFpsCollapse = fps < 4 && (
+      (limited && (encodeHeavy || discarding)) || discarded >= 10 || cpuMs > 600
+    );
+    const stressed = !hasSignals || motionCollapse || encoderBehind
+      || (fps >= 4 && (limited || encodeHeavy || discarding))
+      || lowFpsCollapse;
 
     // Fonte pausada/estática: o codificador pula quadro porque não há
-    // quadro novo, não porque não aguenta. Não desce, não trava, não
-    // destrava — só espera a cena voltar a andar.
-    const sourceLow = sourceFps !== null && sourceFps < target * 0.6;
-    const encoderKeepingUp = sourceFps === null || fps >= sourceFps * 0.75;
+    // quadro novo, não porque não aguenta — não importa o sourceFps
+    // que a captura da guia reporta com o quadro parado. Não desce,
+    // não trava, não destrava: só espera a cena voltar a andar.
     const reallyStill = fps < 4;
-    if (signals?.paused || (hasSignals && reallyStill && sourceLow && encoderKeepingUp && !stressed)) {
+    if (signals?.paused || (hasSignals && reallyStill && !lowFpsCollapse)) {
       this.collapseCount = 0;
       this.nearCount = 0;
       this.stressCount = 0;
@@ -247,8 +265,18 @@ export class QualityLock {
     // Calibração do LOGE, pela razão fps/alvo: desabando pula um
     // degrau, abaixo do alvo desce já — sem esperar leituras extras
     // com a imagem ruim no ar. A proteção de cena parada acima é o
-    // que o HAVEN acrescentou e fica.
-    if (ratio < 0.45) return this.#drop(this.stepIndex >= AUTO_FLOOR, 2);
+    // que o HAVEN acrescentou e fica. Mas o salto nunca atravessa o
+    // piso prático: abaixo de 720p só com colapso sustentado
+    // comprovado, leitura a leitura — uma leitura ruim na rampa
+    // não pode jogar a transmissão direto em 540p travada.
+    if (ratio < 0.45) {
+      if (this.stepIndex >= AUTO_FLOOR) {
+        this.collapseCount += 2;
+        if (this.collapseCount >= 4) return this.#drop(true);
+        return 'waiting';
+      }
+      return this.#drop(false, Math.min(2, AUTO_FLOOR - this.stepIndex));
+    }
     if (ratio < 0.75) {
       if (this.stepIndex >= AUTO_FLOOR) {
         this.collapseCount += ratio < 0.4 ? 2 : 1;

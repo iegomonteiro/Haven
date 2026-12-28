@@ -475,6 +475,29 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      // Espectador preto pede quadro-chave novo a quem transmite.
+      // Não é controle do filme (não pausa, não avança, não muda
+      // qualidade): é o aparelho dele dizendo "não consigo abrir o
+      // vídeo". Com o filme pausado o codificador quase não manda
+      // quadro novo, então sem este pedido o preto era permanente.
+      case 'refresh-video': {
+        if (!room.streamerId || isStreamer) return;
+        if (!allowed(peer, 'refresh-video', 8, 60_000)) return;
+        const streamer = room.peers.get(room.streamerId);
+        if (streamer) send(streamer, { type: 'refresh-video', from: peer.id });
+        break;
+      }
+
+      // Fonte preta no notebook (captura morta): só quem transmite
+      // anuncia, e a sala fica sabendo que o preto é da fonte, não
+      // do aparelho de quem assiste.
+      case 'source-black': {
+        if (!isStreamer) return;
+        if (!allowed(peer, 'source-black', 10, 60_000)) return;
+        broadcast(room, { type: 'source-black', black: Boolean(msg.black) }, peer.id);
+        break;
+      }
+
       // Qualidade da transmissão também é assunto só do transmissor.
       case 'quality': {
         if (!isStreamer) return;

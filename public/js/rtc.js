@@ -439,8 +439,10 @@ export class RtcMesh {
     const sample = { peers, source };
     const first = entries[0][1];
     if (!previous) {
+      // Primeira amostra é só a base da conta: fps 0 aqui não é
+      // leitura nenhuma e não pode alimentar a calibração.
       return {
-        sample, fps: 0, mbps: 0, width: first.width, height: first.height,
+        sample, first: true, fps: 0, mbps: 0, width: first.width, height: first.height,
         limitation: first.limitation, sourceFps: null, encodeMs: null,
       };
     }
@@ -496,6 +498,30 @@ export class RtcMesh {
     const entry = this.peers.get(peerId);
     if (!entry || entry.pc.connectionState === 'closed') return false;
     try { entry.pc.restartIce(); return true; } catch { return false; }
+  }
+
+  /**
+   * Quadro-chave novo para UM espectador, pedido por ele: remove e
+   * readiciona só o sender de vídeo daquele par (renegocia, o áudio
+   * nem percebe). Com o filme pausado/cena parada o codificador
+   * manda ~1 quadro por segundo e nenhum quadro-chave novo por
+   * muito tempo: quem perdeu o primeiro (ou entrou com o filme já
+   * pausado) fica preto recebendo quadros que não consegue abrir,
+   * e ICE restart sozinho não obriga o codificador a gerar um
+   * quadro-chave. Sender novo gera. É o mesmo ciclo remove/add do
+   * parar/recomeçar, só que cirúrgico num par só.
+   */
+  refreshVideo(peerId) {
+    const entry = this.peers.get(peerId);
+    const track = this.localStream?.getVideoTracks()[0];
+    if (!entry || !track) return false;
+    const sender = entry.senders['film-video'];
+    if (sender) {
+      try { entry.pc.removeTrack(sender); } catch { /* já removido */ }
+      delete entry.senders['film-video'];
+    }
+    this.#addStream(entry, this.localStream, 'film', [track]);
+    return true;
   }
 
   /** Recepção de vídeo de um par: bytes chegando sem quadro

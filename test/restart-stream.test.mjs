@@ -182,7 +182,7 @@ test('negociação em colisão fica pendente e retoma, não é descartada', asyn
 
 test('vigia do espectador não desiste e o empurrão dispara de verdade', () => {
   assert.match(app, /viewerAttempts/);
-  assert.match(app, /sinceAction >= 12000/);
+  assert.match(app, /sinceAction >= 8000/);
   assert.match(app, /mesh\.nudgePeer\(peerId\)/);
   // A escada antiga reiniciava o relógio ao reanexar: sumiu.
   assert.doesNotMatch(app, /viewerBlackSince = now - 6000/);

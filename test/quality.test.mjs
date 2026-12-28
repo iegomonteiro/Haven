@@ -89,7 +89,7 @@ test('travado, cena parada não destrava; colapso de CPU desce e retrava', () =>
 test('calibração do LOGE: desabando pula degrau, estável trava alto', () => {
   const lock = new QualityLock();
   const cpu = { limitation: 'cpu', sourceFps: 30 };
-  feed(lock, 10, 2, cpu); // rampa + razão < 0,45: pula um degrau (LOGE)
+  feed(lock, 10, 3, cpu); // rampa + razão < 0,45: pula um degrau (LOGE)
   assert.equal(lock.step.label, '864p24');
   feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
   assert.equal(lock.locked, true);
@@ -185,4 +185,42 @@ test('sufoco real com 2 espectadores desce pelo fps, não pela contagem', () => 
   // Cena de movimento sufocando de verdade: desce degrau a degrau.
   feed(lock, 10, 6, { limitation: 'cpu', sourceFps: 24 });
   assert.ok(lock.stepIndex >= 2, `devia ter descido, está em ${lock.step.label}`);
+});
+
+// Regressão do print de 27/12/2026 21:58: filme PAUSADO na guia do
+// notebook, iPhone recebendo 580×272 · 1 fps · 540p24 (travada).
+// A captura da guia continua entregando o quadro parado na taxa da
+// tela (sourceFps alto) e o codificador pula os repetidos: 1 fps
+// codificado com sourceFps 30 é pausa, não colapso — não desce.
+test('filme pausado na guia (sourceFps alto, 1 fps) não despenca para 540p', () => {
+  const lock = new QualityLock();
+  const pausedTab = { limitation: 'none', sourceFps: 30, encodeMs: 2, discarded: 0, cpuMs: 0 };
+  feed(lock, 1, 30, pausedTab);
+  assert.equal(lock.step.label, '1080p30');
+  assert.equal(lock.locked, false);
+  // Limitação residual sozinha, sem codificação lenta nem descarte,
+  // também não derruba quadro parado.
+  feed(lock, 1, 10, { limitation: 'cpu', sourceFps: 30, encodeMs: 2, discarded: 0 });
+  assert.equal(lock.step.label, '1080p30');
+  // Play de novo a 24 fps: trava alto, sem ter despencado na pausa.
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  assert.ok(lock.stepIndex <= 1, `travou em ${lock.step.label}`);
+});
+
+test('pausa longa travado em 1080p não destrava nem desce', () => {
+  const lock = new QualityLock();
+  feed(lock, 24, 8, { limitation: 'none', sourceFps: 24 });
+  assert.equal(lock.locked, true);
+  feed(lock, 1, 60, { limitation: 'none', sourceFps: 30, encodeMs: 2, discarded: 0 });
+  assert.equal(lock.step.label, '1080p24');
+  assert.equal(lock.locked, true);
+});
+
+test('salto de calibração não atravessa o piso prático de uma vez', () => {
+  const lock = new QualityLock();
+  lock.reset(2); // 864p24
+  const cpu = { limitation: 'cpu', sourceFps: 30 };
+  feed(lock, 5, 3, cpu); // rampa + desabando: desce só até 720p
+  assert.equal(lock.step.label, '720p24');
 });

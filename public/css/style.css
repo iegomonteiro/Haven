@@ -704,6 +704,28 @@ input:focus { border-color: var(--amber); }
 }
 .stage:fullscreen { border: 0; border-radius: 0; background: #000; }
 
+/* Tela cheia já virada para paisagem no iPhone em retrato (modo
+   imersivo do LOGE): o palco troca largura/altura e gira 90°, o
+   filme preenche a tela deitado sem girar o aparelho na mão.
+   Controles giram junto, mínimos e somem sozinhos; sair volta. */
+.stage.immersive.immersive-rotated {
+  inset: auto;
+  left: 50%; top: 50%;
+  width: 100dvh; height: 100dvw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
+.stage.immersive.immersive-rotated .controls {
+  padding-bottom: calc(12px + var(--safe-right));
+}
+
+/* Liberar som: ação compacta, não bloco âmbar gigante */
+#btn-unlock-audio {
+  align-self: flex-start;
+  min-height: 42px; padding: 8px 16px;
+  font-size: 0.92rem; border-radius: 999px;
+}
+
 /* animações leves e fluidas, nada sobre o vídeo */
 @keyframes haven-rise {
   from { opacity: 0; transform: translateY(8px); }
