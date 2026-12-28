@@ -139,3 +139,71 @@ test('fiação: retorno restaura mic, áudio remoto e contexto', () => {
   assert.match(app, /audioContext\.state !== 'running'/);
   assert.doesNotMatch(app, /O microfone caiu\. Toca em/);
 });
+
+// 27/12/2026 22:18: clicar no mic não ligava e às vezes ficava
+// preso em "restaurando microfone". Causa: getUserMedia sem
+// resposta prendia a promessa de restauração para sempre, e o
+// erro era engolido sem motivo. Timeout + motivo + tentar de novo.
+test('captura que nunca responde sai de restaurando com timeout', async () => {
+  const timers = [];
+  let resolveAcquire;
+  const states = [];
+  const mic = new MicController({
+    acquire: () => new Promise((resolve) => { resolveAcquire = resolve; }),
+    onStream: () => {},
+    onState: (status, _stream, error) => states.push([status, error?.name ?? null]),
+    schedule: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    cancel: () => {},
+    acquireTimeoutMs: 8000,
+  });
+  const toggling = mic.toggle();
+  assert.equal(mic.status, 'restoring');
+  const timeout = timers.find((t) => t.ms === 8000);
+  assert.ok(timeout, 'timeout da captura precisa estar agendado');
+  timeout.fn(); // iOS nunca respondeu
+  assert.equal(await toggling, false);
+  assert.equal(mic.status, 'blocked'); // nunca preso em restaurando
+  assert.equal(mic.lastError?.name, 'TimeoutError');
+  assert.deepEqual(states.at(-1), ['blocked', 'TimeoutError']);
+  // Captura tardia não liga mic que ninguém pediu mais.
+  const late = fakeStream();
+  resolveAcquire(late);
+  await tick();
+  assert.equal(late.track.readyState, 'ended');
+  assert.equal(mic.status, 'blocked');
+});
+
+test('depois do bloqueio, tocar de novo tenta capturar outra vez', async () => {
+  let calls = 0;
+  const mic = new MicController({
+    acquire: async () => {
+      calls += 1;
+      if (calls === 1) {
+        const error = new Error('denied');
+        error.name = 'NotAllowedError';
+        throw error;
+      }
+      return fakeStream();
+    },
+    onStream: () => {},
+    onState: () => {},
+    schedule: () => 0,
+    cancel: () => {},
+  });
+  assert.equal(await mic.toggle(), false);
+  assert.equal(mic.status, 'blocked');
+  assert.equal(mic.lastError?.name, 'NotAllowedError');
+  assert.equal(await mic.toggle(), true); // botão de tentar de novo
+  assert.equal(mic.status, 'on');
+  assert.equal(mic.lastError, null);
+  assert.equal(calls, 2);
+});
+
+test('fiação: erro do mic aparece em português com caminho de volta', () => {
+  const app = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  assert.match(app, /Microfone bloqueado neste aparelho/);
+  assert.match(app, /Microfone não respondeu — tocar para tentar de novo/);
+  assert.match(app, /Restaurando microfone… — tocar para cancelar/);
+  assert.match(app, /toast\(micErrorMessage\(mic\.lastError\)\)/);
+  assert.doesNotMatch(app, /Mic pausado — tocar para voltar/);
+});

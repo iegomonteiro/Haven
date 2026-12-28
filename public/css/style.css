@@ -864,6 +864,9 @@ input:focus { border-color: var(--amber); }
 .btn-mic .mic-ico svg { width: 19px; height: 19px; }
 .btn-mic.on { border-color: rgba(245, 166, 35, 0.6); color: var(--text); background: var(--amber-soft); }
 .btn-mic.on .mic-ico { background: var(--amber); color: var(--amber-ink); border-color: transparent; }
+/* Falha honesta: botão diz o motivo e vira tentar de novo. */
+.btn-mic.blocked { border-color: rgba(255, 107, 107, 0.55); color: var(--text); }
+.btn-mic.blocked .mic-ico { color: #ff6b6b; border-color: rgba(255, 107, 107, 0.45); }
 .voice-volume-row { width: 100%; max-width: 420px; margin-inline: auto; }
 #btn-unlock-audio { align-self: center; }
 

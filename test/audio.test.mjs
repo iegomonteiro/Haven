@@ -70,7 +70,10 @@ test('fiação: guia usa constraints do filme, mic usa as de voz', () => {
   const app = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
   const rtc = readFileSync(new URL('../public/js/rtc.js', import.meta.url), 'utf8');
   assert.match(app, /audio: FILM_AUDIO_CONSTRAINTS/);
-  assert.match(app, /audio: VOICE_AUDIO_CONSTRAINTS/);
+  // Mic tenta as constraints de voz primeiro, com fallback se o
+  // Safari recusar — recusar constraint não pode travar o botão.
+  assert.match(app, /VOICE_AUDIO_CONSTRAINTS,\n\s+\{ echoCancellation: true/);
+  assert.match(app, /getUserMedia\(\{ audio \}\)/);
   assert.match(app, /tuneFilmAudioTrack/);
   assert.match(rtc, /mungeOpusAudio/);
   assert.match(rtc, /FILM_AUDIO_BITRATE/);

@@ -218,28 +218,6 @@ export class RtcMesh {
     }
   }
 
-  /**
-   * Troca a faixa de um sender existente sem renegociar: ligar e
-   * desligar o mic (ou trocar a fonte do filme) não derruba nem
-   * recria a conexão — do outro lado a mesma faixa só volta a
-   * mandar som. Renegociar a cada toggle era caminho para faixa
-   * órfã/muda, principalmente no Safari do iPhone.
-   */
-  #swapTrack(entry, kind, track, trackKind = track?.kind ?? 'audio') {
-    // trackKind explícito: calar o vídeo (track=null) tem que calar
-    // o sender de VÍDEO. Sem isto, null caía sempre no sender de
-    // áudio e o de vídeo ficava com a faixa velha parada.
-    const key = `${kind}-${trackKind}`;
-    const sender = entry.senders[key]
-      ?? (kind === 'voice' ? entry.senders['voice-audio'] : null);
-    if (sender) {
-      sender.replaceTrack(track).catch(() => {});
-      if (track?.kind === 'audio') this.#tuneAudioSender(sender, kind);
-      return true;
-    }
-    return false;
-  }
-
   /** Filme e voz com bitrate e prioridade próprios: a voz não pode
    *  ser a primeira a degradar quando a rede aperta. */
   #tuneAudioSender(sender, kind) {
@@ -336,10 +314,26 @@ export class RtcMesh {
   setVoiceStream(stream) {
     this.voiceStream = stream;
     const track = stream?.getAudioTracks()[0] ?? null;
-    for (const entry of this.peers.values()) {
-      if (!this.#swapTrack(entry, 'voice', track) && stream) {
-        this.#addStream(entry, stream, 'voice');
+    for (const [peerId, entry] of this.peers) {
+      const sender = entry.senders['voice-audio'];
+      if (!sender) {
+        if (stream) this.#addStream(entry, stream, 'voice');
+        continue;
       }
+      if (sender.track === track) continue;
+      // replaceTrack recusado não pode deixar o mic "ligado" sem
+      // ninguém ouvir: remove e readiciona o sender (renegocia),
+      // igual ao ciclo do filme. Era falha silenciosa da voz.
+      sender.replaceTrack(track).then(() => {
+        if (track) this.#tuneAudioSender(sender, 'voice');
+      }).catch(() => {
+        if (this.peers.get(peerId) !== entry) return;
+        try { entry.pc.removeTrack(sender); } catch { /* já removido */ }
+        delete entry.senders['voice-audio'];
+        if (this.voiceStream && track) {
+          this.#addStream(entry, this.voiceStream, 'voice', [track]);
+        }
+      });
     }
   }
 

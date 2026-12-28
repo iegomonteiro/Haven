@@ -43,6 +43,7 @@ const state = {
   micStream: null,
   micOn: false, // faixa viva agora (não é a intenção: ver mic.js)
   micStatus: 'off', // off | on | restoring | blocked
+  micError: null, // motivo real da última falha de captura
   voiceVolume: Math.min(100, Math.max(0, Number(localStorage.getItem('haven.voiceVolume') ?? 100) || 0)),
   // Mutados só para mim neste aparelho (não afeta os outros nem o
   // filme). Mutado na sala vem na presença (peer.roomMuted) e só
@@ -1393,6 +1394,15 @@ function handleRemoteStream(peerId, stream, track) {
   // silêncio: desmutar é instantâneo e o filme não é afetado.
   audio.muted = mutedForMe(peerId);
   if (audio.srcObject !== stream) audio.srcObject = stream;
+  // Interrupção do iOS (ligar o mic, trocar de app, chamada) pode
+  // pausar a voz remota sem evento de faixa: ao pausar com a sala
+  // visível, tenta tocar de novo; se o navegador exigir gesto, o
+  // botão "Liberar som da voz" aparece em vez de silêncio mudo.
+  audio.onpause = () => {
+    if (document.visibilityState === 'visible' && audio.srcObject) {
+      playVoiceAudio(audio);
+    }
+  };
   playVoiceAudio(audio);
   if (track?.kind === 'audio') {
     track.onunmute = () => playVoiceAudio(audio);
@@ -1404,7 +1414,13 @@ function handleRemoteStream(peerId, stream, track) {
 function playVoiceAudio(audio) {
   const attempt = audio.play();
   if (attempt?.catch) {
-    attempt.then(() => { $('btn-unlock-audio').hidden = true; }).catch(() => {
+    attempt.then(() => {
+      // Só esconde o botão se NENHUMA voz continua pausada: uma
+      // voz tocando não pode esconder a outra bloqueada.
+      const anyPaused = [...document.querySelectorAll('audio[data-voice]')]
+        .some((a) => a.srcObject && a.paused);
+      $('btn-unlock-audio').hidden = !anyPaused;
+    }).catch(() => {
       $('btn-unlock-audio').hidden = false;
     });
   }
@@ -1824,21 +1840,83 @@ function floatReaction(emoji) {
 // trocar de app no iPhone mata/muta a faixa, mas não é ele mutando.
 // Ao voltar, o mic restaura sozinho; só o toque em mutar desliga.
 // O botão nunca mente: restaurando/bloqueado têm texto próprio.
+/** Motivo da falha do mic em português, com o caminho de volta. */
+function micErrorMessage(error) {
+  switch (error?.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'Microfone bloqueado neste aparelho. Libera a permissão do microfone para este site nos ajustes do navegador e toca de novo.';
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return 'Nenhum microfone encontrado neste aparelho. Confere o aparelho de entrada e toca de novo.';
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return 'O microfone está ocupado por outro app. Fecha o outro app e toca de novo.';
+    case 'TimeoutError':
+      return 'O microfone não respondeu. Toca de novo para tentar outra vez.';
+    case 'NotSupportedError':
+      return 'Este navegador não libera o microfone aqui. Abre o HAVEN no Safari/Chrome atualizado, pelo endereço https.';
+    default:
+      return 'Não consegui ligar o microfone. Toca de novo para tentar outra vez.';
+  }
+}
+
+function micBlockedLabel(error) {
+  switch (error?.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return '🎙️ Microfone bloqueado — tocar para tentar de novo';
+    case 'TimeoutError':
+      return '🎙️ Microfone não respondeu — tocar para tentar de novo';
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return '🎙️ Nenhum microfone encontrado — tocar para tentar de novo';
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return '🎙️ Microfone ocupado — tocar para tentar de novo';
+    default:
+      return '🎙️ Microfone não ligou — tocar para tentar de novo';
+  }
+}
+
 const mic = new MicController({
   acquire: async () => {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: VOICE_AUDIO_CONSTRAINTS,
-    });
-    for (const track of stream.getAudioTracks()) tuneVoiceAudioTrack(track);
-    return stream;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      const error = new Error('getUserMedia indisponível');
+      error.name = 'NotSupportedError';
+      throw error;
+    }
+    // Captura de voz com tratamento; se o Safari recusar as
+    // constraints completas, tenta só o tratamento e depois o
+    // áudio simples — recusar constraint não pode virar botão que
+    // não liga. Permissão negada não adianta repetir: sobe o erro.
+    const attempts = [
+      VOICE_AUDIO_CONSTRAINTS,
+      { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      true,
+    ];
+    let lastError = null;
+    for (const audio of attempts) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio });
+        for (const track of stream.getAudioTracks()) tuneVoiceAudioTrack(track);
+        return stream;
+      } catch (error) {
+        lastError = error;
+        if (['NotAllowedError', 'SecurityError', 'NotFoundError', 'DevicesNotFoundError']
+          .includes(error?.name)) throw error;
+      }
+    }
+    throw lastError;
   },
   onStream: (stream) => {
     state.micStream = stream;
     mesh.setVoiceStream(stream); // replaceTrack nos pares, sem renegociar
     if (stream && state.selfId) startLevelMeter(state.selfId, stream);
   },
-  onState: (status) => {
+  onState: (status, _stream, error) => {
     state.micStatus = status;
+    state.micError = error ?? null;
     state.micOn = status === 'on';
     if (status !== 'on') state.speaking.delete(state.selfId);
     send({ type: 'mic-state', on: status === 'on' });
@@ -1851,12 +1929,13 @@ function renderMicButton() {
   const button = $('btn-mic');
   const labels = {
     on: '🎙️ Microfone ligado',
-    restoring: '⏳ Restaurando mic… — tocar para mutar',
-    blocked: '🎙️ Mic pausado — tocar para voltar',
+    restoring: '⏳ Restaurando microfone… — tocar para cancelar',
+    blocked: micBlockedLabel(state.micError),
     off: '🔇 Ligar microfone',
   };
   button.textContent = labels[state.micStatus] ?? labels.off;
   button.classList.toggle('on', state.micStatus === 'on' || state.micStatus === 'restoring');
+  button.classList.toggle('blocked', state.micStatus === 'blocked');
   button.setAttribute('aria-pressed', String(mic.wantMic));
 }
 
@@ -1866,10 +1945,14 @@ $('btn-mic').addEventListener('click', async () => {
     toast('Você está mutado na sala por quem transmite.');
     return;
   }
-  const wasOff = !mic.wantMic;
+  const wasOff = !mic.wantMic || mic.status === 'blocked';
   const ok = await mic.toggle();
-  if (wasOff && !ok && mic.status === 'blocked' && !mic.everLive) {
-    toast('Não consegui abrir o microfone. Confere a permissão do navegador para este site.');
+  if (ok) {
+    // Ligar o mic troca a sessão de áudio do iPhone e pode pausar
+    // a voz dos outros: destrava tudo de novo, no mesmo gesto.
+    unlockAudio();
+  } else if (wasOff && mic.status === 'blocked') {
+    toast(micErrorMessage(mic.lastError));
   }
 });
 renderMicButton();

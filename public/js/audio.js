@@ -35,6 +35,17 @@ export const VOICE_AUDIO_CONSTRAINTS = {
 export function tuneVoiceAudioTrack(track) {
   if (!track || track.kind !== 'audio') return;
   try { track.contentHint = 'speech'; } catch { /* navegador antigo */ }
+  // Reforça o tratamento de voz na faixa viva: se a captura caiu
+  // para o áudio simples no fallback, o cancelamento de eco volta
+  // a ser pedido — é ele que impede o filme/voz das caixas de
+  // voltar pelo mic de quem está na mesma sala do notebook.
+  try {
+    track.applyConstraints?.({
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    })?.catch?.(() => {});
+  } catch { /* constraint não suportada: segue com o que veio */ }
 }
 
 /**

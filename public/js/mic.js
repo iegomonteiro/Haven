@@ -18,17 +18,23 @@ export class MicController {
    * @param {() => boolean} [deps.isVisible]
    * @param {(fn: Function, ms: number) => any} [deps.schedule]
    * @param {(id: any) => void} [deps.cancel]
+   * @param {number} [deps.acquireTimeoutMs] teto da captura: sem ele,
+   *   um getUserMedia que o iOS nunca responde (prompt suprimido ao
+   *   voltar ao app) prende o estado em "restaurando" para sempre e
+   *   toda tentativa nova cai na mesma promessa pendurada.
    */
-  constructor({ acquire, onStream, onState, isVisible, schedule, cancel }) {
+  constructor({ acquire, onStream, onState, isVisible, schedule, cancel, acquireTimeoutMs }) {
     this.acquire = acquire;
     this.onStream = onStream;
     this.onState = onState;
     this.isVisible = isVisible ?? (() => true);
     this.schedule = schedule ?? ((fn, ms) => setTimeout(fn, ms));
     this.cancel = cancel ?? ((id) => clearTimeout(id));
+    this.acquireTimeoutMs = acquireTimeoutMs ?? 8000;
 
     this.wantMic = false; // intenção do usuário: só o toque muda
     this.status = 'off'; // off | on | restoring | blocked
+    this.lastError = null; // motivo real da última falha (nome do erro)
     this.stream = null;
     this.everLive = false; // já captou uma vez: permissão concedida
     this.restoring = null; // promessa de restauração em voo
@@ -41,19 +47,50 @@ export class MicController {
     return track && track.readyState === 'live' && !track.muted ? track : null;
   }
 
-  #setStatus(status) {
+  #setStatus(status, error = null) {
     this.status = status;
-    this.onState(status, this.stream);
+    // O motivo da falha viaja junto: botão nunca diz só "pausado"
+    // quando na verdade a permissão foi negada ou a captura travou.
+    this.lastError = status === 'blocked' ? error : null;
+    this.onState(status, this.stream, this.lastError);
   }
 
   /** Toque no botão: liga (intenção) ou muta de verdade. */
   async toggle() {
     if (this.wantMic && this.status !== 'blocked') {
       this.mute();
-      return;
+      return false;
     }
     this.wantMic = true;
-    await this.restore('toggle');
+    return this.restore('toggle');
+  }
+
+  /**
+   * Captura com teto de tempo. Se o navegador não responder dentro
+   * do prazo, a tentativa falha com TimeoutError e o estado sai de
+   * "restaurando" para bloqueado com motivo — nunca preso. Se a
+   * captura responder tarde demais, a faixa tardia é encerrada em
+   * vez de ligar um mic que ninguém pediu mais.
+   */
+  #acquireWithTimeout() {
+    let timedOut = false;
+    const attempt = Promise.resolve().then(() => this.acquire());
+    attempt.then((stream) => {
+      if (timedOut) {
+        for (const track of stream?.getTracks?.() ?? []) track.stop();
+      }
+    }, () => {});
+    return Promise.race([
+      attempt,
+      new Promise((_, reject) => {
+        this.schedule(() => {
+          timedOut = true;
+          const error = new Error('A captura do microfone não respondeu.');
+          error.name = 'TimeoutError';
+          reject(error);
+        }, this.acquireTimeoutMs);
+      }),
+    ]);
   }
 
   /** Mutar manual: a única coisa que desliga a intenção. */
@@ -108,7 +145,7 @@ export class MicController {
     this.#setStatus('restoring');
     this.restoring = (async () => {
       try {
-        const stream = await this.acquire();
+        const stream = await this.#acquireWithTimeout();
         if (!this.wantMic || generation !== this.generation) {
           for (const track of stream.getTracks()) track.stop();
           return false;
@@ -116,11 +153,14 @@ export class MicController {
         this.#adopt(stream);
         this.#setStatus('on');
         return true;
-      } catch {
+      } catch (error) {
         if (!this.wantMic || generation !== this.generation) return false;
+        // Falha honesta com motivo: permissão negada, aparelho sem
+        // mic, captura ocupada ou timeout saem de "restaurando"
+        // para bloqueado, e o botão vira "tentar de novo".
         // iOS pode exigir gesto ao voltar: intenção fica de pé e o
         // primeiro toque na sala tenta de novo (retryOnGesture).
-        this.#setStatus('blocked');
+        this.#setStatus('blocked', error);
         return false;
       } finally {
         this.restoring = null;
