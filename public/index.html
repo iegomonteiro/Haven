@@ -1,19 +1,22 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-design="haven-app-v2">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>HAVEN — assistir junto</title>
   <meta name="description" content="HAVEN é o refúgio para assistir a filmes e streamings junto: quem transmite controla, a qualidade trava no melhor ponto estável.">
-  <meta name="theme-color" content="#0b1220">
+  <meta name="theme-color" content="#070708">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/css/style.css">
-<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-<link rel="manifest" href="/manifest.webmanifest">
-<meta name="apple-mobile-web-app-title" content="HAVEN">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-title" content="HAVEN">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 </head>
 <body data-page="home">
   <!-- Logo oficial: Tela sob o Telhado (tela de cinema sob o telhado da cabana) -->
@@ -23,131 +26,218 @@
       <rect x="15" y="31" width="34" height="23" rx="4" fill="none" stroke="#f5a623" stroke-width="4"/>
       <path d="M28 37.5 L38 42.5 L28 47.5 Z" fill="#f5a623"/>
     </symbol>
+    <symbol id="ico-home" viewBox="0 0 24 24"><path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="ico-rooms" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m10.5 9 4.5 2.5-4.5 2.5Z" fill="currentColor"/></symbol>
+    <symbol id="ico-cast" viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13A1.5 1.5 0 0 0 20 19.5V17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="ico-friends" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 20c.6-3 2.8-4.5 5.5-4.5S13.9 17 14.5 20M16 5.6a3.2 3.2 0 0 1 0 5.8M17.8 15.7c1.5.6 2.4 1.9 2.7 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="ico-profile" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20.5c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   </svg>
 
-  <!-- ===================== HOME ===================== -->
-  <main id="home" class="home">
-    <header class="brand">
-      <svg class="brand-logo" aria-hidden="true"><use href="#haven-logo"/></svg>
-      <h1>HAVEN</h1>
-      <p class="tagline">o refúgio para assistir junto</p>
-    </header>
-
-    <section class="card home-card" aria-label="Entrar no HAVEN">
-      <label class="field">
-        <span>Seu nome</span>
-        <input id="name-input" type="text" maxlength="24" autocomplete="name" placeholder="Como te chamam?">
-      </label>
-
-      <div class="profile-preview" aria-hidden="true">
+  <!-- ===================== APP ===================== -->
+  <main id="home" class="home app-shell">
+    <header class="app-top">
+      <div class="app-brand">
+        <svg class="app-logo" aria-hidden="true"><use href="#haven-logo"/></svg>
+        <strong>HAVEN</strong>
+      </div>
+      <button type="button" class="profile-chip" data-tab-link="perfil" aria-label="Abrir perfil">
         <span id="profile-avatar" class="avatar profile-avatar">?</span>
         <span id="profile-preview-name">Seu perfil</span>
-      </div>
+      </button>
+    </header>
 
-      <div class="field">
-        <span>Cor do seu avatar</span>
-        <div id="color-row" class="color-row" role="radiogroup" aria-label="Cor do avatar"></div>
-      </div>
+    <!-- ---------- Início ---------- -->
+    <div class="tab-panel" data-panel="inicio">
+      <h1 class="page-title">Assistir junto</h1>
+      <p class="page-sub">o refúgio para assistir junto</p>
 
-      <details class="avatar-picker">
-        <summary>Escolher avatar</summary>
-        <div id="avatar-categories" class="avatar-categories" role="tablist" aria-label="Tipos de avatar"></div>
-        <div id="avatar-grid" class="avatar-grid" aria-label="Opções de avatar"></div>
-        <button id="avatar-shuffle" type="button" class="btn btn-ghost btn-small">Embaralhar opções</button>
-      </details>
-
-      <div class="field">
-        <span>Quando criar, você vai transmitir</span>
-        <div id="source-choice" class="source-choice" role="radiogroup" aria-label="Fonte da transmissão">
-          <button type="button" data-source="screen" role="radio">Guia / tela</button>
-          <button type="button" data-source="file" role="radio">Arquivo</button>
-          <button type="button" data-source="link" role="radio">Link</button>
-        </div>
-      </div>
-
-      <button id="create-room" class="btn btn-primary btn-big">Criar uma sala</button>
-
-      <div class="divider"><span>ou entrar numa sala</span></div>
-
-      <div class="join-row">
-        <input id="room-code-input" type="text" maxlength="6" autocapitalize="characters"
-               autocomplete="off" spellcheck="false" placeholder="CÓDIGO" aria-label="Código da sala">
-        <button id="join-room" class="btn btn-ghost">Entrar</button>
-      </div>
-
-      <p id="home-error" class="error" role="alert" hidden></p>
-    </section>
-
-    <section id="permanent-card" class="card" aria-label="Sala permanente" hidden>
-      <h2 class="section-title">Sala permanente</h2>
-      <p class="section-note">Sempre aqui, mesmo para quem já saiu. O código nunca muda.</p>
-      <ul id="permanent-list" class="simple-list"></ul>
-    </section>
-
-    <section id="account-card" class="card" aria-label="Conta">
-      <div id="account-guest">
-        <h2 class="section-title">Conta HAVEN</h2>
-        <p class="section-note">Com conta, tu ganha salas fixas, amigos, convites e histórico. Sem conta, entra rápido como visitante mesmo.</p>
-        <label class="field"><span>E-mail</span>
-          <input id="auth-email" type="email" autocomplete="email" placeholder="teu@email.com">
-        </label>
-        <label class="field"><span>Senha</span>
-          <input id="auth-password" type="password" autocomplete="current-password" placeholder="••••••">
-        </label>
-        <div class="row-actions">
-          <button id="auth-signin" class="btn btn-primary">Entrar</button>
-          <button id="auth-signup" class="btn btn-ghost">Criar conta</button>
-        </div>
-        <p id="auth-message" class="section-note" role="status" hidden></p>
-      </div>
-      <div id="account-user" hidden>
-        <div class="account-head">
-          <img id="account-avatar" class="avatar-img" alt="">
+      <section id="permanent-card" class="card permanent-card" aria-label="Sala permanente" hidden>
+        <div class="permanent-head">
+          <svg class="permanent-logo" aria-hidden="true"><use href="#haven-logo"/></svg>
           <div>
-            <strong id="account-name"></strong>
-            <p class="section-note">Teu código de amigo: <button id="friend-code" class="code-copy" title="Copiar código de amigo"></button></p>
+            <h2 class="section-title">Sala permanente</h2>
+            <p class="section-note">Sempre aqui, mesmo para quem já saiu. O código nunca muda.</p>
           </div>
-          <button id="auth-signout" class="btn btn-ghost btn-small">Sair</button>
         </div>
-      </div>
-    </section>
+        <ul id="permanent-list" class="simple-list"></ul>
+      </section>
 
-    <section id="invites-card" class="card" aria-label="Convites" hidden>
-      <h2 class="section-title">Convites</h2>
-      <ul id="invites-list" class="simple-list"></ul>
-    </section>
+      <section class="card home-card" aria-label="Entrar no HAVEN">
+        <label class="field">
+          <span>Seu nome</span>
+          <input id="name-input" type="text" maxlength="24" autocomplete="name" placeholder="Como te chamam?">
+        </label>
 
-    <section id="fixed-card" class="card" aria-label="Salas fixas" hidden>
-      <h2 class="section-title">Minhas salas fixas</h2>
-      <p class="section-note">Sobrevivem a restart: o código é sempre o mesmo.</p>
-      <ul id="fixed-list" class="simple-list"></ul>
-      <div class="join-row">
-        <input id="fixed-name" type="text" maxlength="40" placeholder="Nome da sala fixa">
-        <button id="fixed-create" class="btn btn-ghost">Criar fixa</button>
-      </div>
-    </section>
+        <div class="field">
+          <span>Quando criar, você vai transmitir</span>
+          <div id="source-choice" class="source-choice segmented" role="radiogroup" aria-label="Fonte da transmissão">
+            <button type="button" data-source="screen" role="radio">Guia / tela</button>
+            <button type="button" data-source="file" role="radio">Arquivo</button>
+            <button type="button" data-source="link" role="radio">Link</button>
+          </div>
+        </div>
 
-    <section id="friends-card" class="card" aria-label="Amigos" hidden>
-      <h2 class="section-title">Amigos</h2>
-      <ul id="friends-list" class="simple-list"></ul>
-      <div class="join-row">
-        <input id="friend-query" type="text" maxlength="32" placeholder="Nome ou código de amigo">
-        <button id="friend-add" class="btn btn-ghost">Adicionar</button>
-      </div>
-      <p id="friends-message" class="section-note" role="status" hidden></p>
-    </section>
+        <button id="create-room" class="btn btn-primary btn-big">Criar uma sala</button>
 
-    <section id="history-card" class="card" aria-label="Histórico" hidden>
-      <h2 class="section-title">Histórico</h2>
-      <ul id="history-list" class="simple-list"></ul>
-    </section>
+        <div class="divider"><span>ou entrar numa sala</span></div>
 
-    <p class="home-note">Quem transmite controla o filme. A qualidade trava no melhor ponto que o aparelho aguenta — sem oscilar, sem travar.</p>
+        <div class="join-row">
+          <input id="room-code-input" type="text" maxlength="6" autocapitalize="characters"
+                 autocomplete="off" spellcheck="false" placeholder="CÓDIGO" aria-label="Código da sala">
+          <button id="join-room" class="btn btn-ghost">Entrar</button>
+        </div>
 
-    <footer class="credit">Desenvolvido por <a href="https://iego.onrender.com" target="_blank" rel="noopener">Iego</a></footer>
+        <p id="home-error" class="error" role="alert" hidden></p>
+      </section>
+
+      <p class="home-note">Quem transmite controla o filme. A qualidade trava no melhor ponto que o aparelho aguenta — sem oscilar, sem travar.</p>
+    </div>
+
+    <!-- ---------- Salas ---------- -->
+    <div class="tab-panel" data-panel="salas" hidden>
+      <h1 class="page-title">Salas</h1>
+      <p class="page-sub">tuas salas fixas e o que já rolou</p>
+
+      <section id="fixed-card" class="card" aria-label="Salas fixas" hidden>
+        <h2 class="section-title">Minhas salas fixas</h2>
+        <p class="section-note">Sobrevivem a restart: o código é sempre o mesmo.</p>
+        <ul id="fixed-list" class="simple-list"></ul>
+        <div class="join-row">
+          <input id="fixed-name" type="text" maxlength="40" placeholder="Nome da sala fixa">
+          <button id="fixed-create" class="btn btn-ghost">Criar fixa</button>
+        </div>
+      </section>
+
+      <section id="history-card" class="card" aria-label="Histórico" hidden>
+        <h2 class="section-title">Histórico</h2>
+        <ul id="history-list" class="simple-list"></ul>
+      </section>
+
+      <section class="card guest-note" aria-label="Conta necessária">
+        <h2 class="section-title">Salas fixas e histórico</h2>
+        <p class="section-note">Com conta, tu ganha salas fixas, amigos, convites e histórico. Sem conta, a sala permanente e o código continuam funcionando.</p>
+        <button type="button" class="btn btn-ghost" data-tab-link="perfil">Ir para o perfil</button>
+      </section>
+    </div>
+
+    <!-- ---------- Amigos ---------- -->
+    <div class="tab-panel" data-panel="amigos" hidden>
+      <h1 class="page-title">Amigos</h1>
+      <p class="page-sub">quem assiste contigo</p>
+
+      <section id="invites-card" class="card" aria-label="Convites" hidden>
+        <h2 class="section-title">Convites</h2>
+        <ul id="invites-list" class="simple-list"></ul>
+      </section>
+
+      <section id="friends-card" class="card" aria-label="Amigos" hidden>
+        <h2 class="section-title">Amigos</h2>
+        <ul id="friends-list" class="simple-list"></ul>
+        <div class="join-row">
+          <input id="friend-query" type="text" maxlength="32" placeholder="Nome ou código de amigo">
+          <button id="friend-add" class="btn btn-ghost">Adicionar</button>
+        </div>
+        <p id="friends-message" class="section-note" role="status" hidden></p>
+      </section>
+
+      <section class="card guest-note" aria-label="Conta necessária">
+        <h2 class="section-title">Amigos e convites</h2>
+        <p class="section-note">Entra na tua conta no perfil para ver amigos e convites. Sem conta, entra rápido como visitante mesmo.</p>
+        <button type="button" class="btn btn-ghost" data-tab-link="perfil">Ir para o perfil</button>
+      </section>
+    </div>
+
+    <!-- ---------- Perfil ---------- -->
+    <div class="tab-panel" data-panel="perfil" hidden>
+      <h1 class="page-title">Perfil</h1>
+      <p class="page-sub">como a turma te vê na sala</p>
+
+      <section class="card" aria-label="Aparência">
+        <div class="field">
+          <span>Cor do seu avatar</span>
+          <div id="color-row" class="color-row" role="radiogroup" aria-label="Cor do avatar"></div>
+        </div>
+
+        <details class="avatar-picker">
+          <summary>Escolher avatar</summary>
+          <div id="avatar-categories" class="avatar-categories segmented-scroll" role="tablist" aria-label="Tipos de avatar"></div>
+          <div id="avatar-grid" class="avatar-grid" aria-label="Opções de avatar"></div>
+          <button id="avatar-shuffle" type="button" class="btn btn-ghost btn-small">Embaralhar opções</button>
+        </details>
+      </section>
+
+      <section id="account-card" class="card" aria-label="Conta">
+        <div id="account-guest">
+          <h2 class="section-title">Conta HAVEN</h2>
+          <p class="section-note">Com conta, tu ganha salas fixas, amigos, convites e histórico. Sem conta, entra rápido como visitante mesmo.</p>
+          <label class="field"><span>E-mail</span>
+            <input id="auth-email" type="email" autocomplete="email" placeholder="teu@email.com">
+          </label>
+          <label class="field"><span>Senha</span>
+            <input id="auth-password" type="password" autocomplete="current-password" placeholder="••••••">
+          </label>
+          <div class="row-actions">
+            <button id="auth-signin" class="btn btn-primary">Entrar</button>
+            <button id="auth-signup" class="btn btn-ghost">Criar conta</button>
+          </div>
+          <p id="auth-message" class="section-note" role="status" hidden></p>
+        </div>
+        <div id="account-user" hidden>
+          <div class="account-head">
+            <img id="account-avatar" class="avatar-img" alt="">
+            <div>
+              <strong id="account-name"></strong>
+              <p class="section-note">Teu código de amigo: <button id="friend-code" class="code-copy" title="Copiar código de amigo"></button></p>
+            </div>
+            <button id="auth-signout" class="btn btn-ghost btn-small">Sair</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="credit">Desenvolvido por <a href="https://iego.onrender.com" target="_blank" rel="noopener">Iego</a></footer>
+    </div>
   </main>
 
+  <!-- Menu inferior do app: Transmitir em destaque no centro -->
+  <nav class="bottom-nav" aria-label="Navegação do HAVEN">
+    <button type="button" class="nav-item" data-tab="inicio" aria-current="page">
+      <svg aria-hidden="true"><use href="#ico-home"/></svg><span>Início</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="salas">
+      <svg aria-hidden="true"><use href="#ico-rooms"/></svg><span>Salas</span>
+    </button>
+    <button type="button" class="nav-item nav-center" id="nav-transmit" aria-haspopup="dialog">
+      <span class="nav-center-btn"><svg aria-hidden="true"><use href="#ico-cast"/></svg></span>
+      <span>Transmitir</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="amigos">
+      <svg aria-hidden="true"><use href="#ico-friends"/></svg><span>Amigos</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="perfil">
+      <svg aria-hidden="true"><use href="#ico-profile"/></svg><span>Perfil</span>
+    </button>
+  </nav>
+
+  <!-- Folha de transmitir: fecha arrastando para baixo -->
+  <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
+  <section id="transmit-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="Transmitir" hidden>
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <h2 class="section-title">Transmitir</h2>
+    <p class="section-note">Cria a sala e já entra transmitindo. Só tu controla o filme.</p>
+    <div class="field">
+      <span>Você vai transmitir</span>
+      <div id="sheet-source" class="source-choice segmented" role="radiogroup" aria-label="Fonte da transmissão">
+        <button type="button" data-sheet-source="screen" role="radio">Guia / tela</button>
+        <button type="button" data-sheet-source="file" role="radio">Arquivo</button>
+        <button type="button" data-sheet-source="link" role="radio">Link</button>
+      </div>
+    </div>
+    <button id="sheet-create" class="btn btn-primary btn-big">Criar sala e transmitir</button>
+    <button id="sheet-cancel" class="btn btn-ghost btn-big">Agora não</button>
+  </section>
+
   <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/js/design.js"></script>
   <script type="module" src="/js/home.js"></script>
 </body>
 </html>

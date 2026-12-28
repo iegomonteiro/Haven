@@ -1,12 +1,15 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-design="haven-app-v2">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>HAVEN — sala</title>
   <meta name="description" content="HAVEN é o refúgio para assistir a filmes e streamings junto: quem transmite controla, a qualidade trava no melhor ponto estável.">
-  <meta name="theme-color" content="#0b1220">
+  <meta name="theme-color" content="#070708">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/css/style.css">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -156,18 +159,24 @@
         </div>
       </section>
 
+      <div class="room-tabs segmented" role="tablist" aria-label="Painéis da sala">
+        <button type="button" role="tab" data-room-tab="conversa" aria-selected="true">Conversa</button>
+        <button type="button" role="tab" data-room-tab="pessoas" aria-selected="false">Na sala</button>
+        <button type="button" role="tab" data-room-tab="voz" aria-selected="false">Voz</button>
+      </div>
+
       <aside class="side" aria-label="Pessoas e conversa">
-        <section class="side-block">
+        <section class="side-block" data-room-panel="pessoas">
           <h2>Na sala <span id="people-count" class="people-count"></span></h2>
           <ul id="people" class="people"></ul>
         </section>
 
-        <section id="invite-block" class="side-block" hidden>
+        <section id="invite-block" class="side-block" data-room-panel="pessoas" hidden>
           <h2>Convidar amigos</h2>
           <ul id="invite-friends" class="simple-list"></ul>
         </section>
 
-        <section class="side-block side-chat">
+        <section class="side-block side-chat" data-room-panel="conversa">
           <h2>Conversa</h2>
           <div id="poll-card" class="poll-card" hidden></div>
           <div id="chat-log" class="chat-log" aria-live="polite"></div>
@@ -196,6 +205,11 @@
             <button data-reaction="👏">👏</button>
             <button data-reaction="🍿">🍿</button>
           </div>
+        </section>
+
+        <section class="side-block side-voice" data-room-panel="voz" aria-label="Voz da sala">
+          <h2>Voz</h2>
+          <p class="section-note">A voz da sala não mistura com o som do filme.</p>
           <button id="btn-mic" class="btn btn-ghost btn-mic" aria-pressed="false">🔇 Mic mudo — tocar para falar</button>
           <button id="btn-unlock-audio" class="btn btn-primary btn-mic" hidden>🔊 Liberar som da voz</button>
           <label class="voice-volume-row">
@@ -209,9 +223,17 @@
     <footer class="credit">Desenvolvido por <a href="https://iego.onrender.com" target="_blank" rel="noopener">Iego</a></footer>
   </main>
 
+  <nav class="bottom-nav room-nav" aria-label="Navegação da sala">
+    <button type="button" class="nav-item" data-room-nav="palco" aria-current="page"><span class="nav-ico">▶</span><span>Palco</span></button>
+    <button type="button" class="nav-item" data-room-nav="conversa"><span class="nav-ico">💬</span><span>Conversa</span></button>
+    <button type="button" class="nav-item" data-room-nav="pessoas"><span class="nav-ico">👥</span><span>Na sala</span></button>
+    <button type="button" class="nav-item" data-room-nav="voz"><span class="nav-ico">🎙</span><span>Voz</span></button>
+  </nav>
+
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="voice-audios" class="voice-audios" aria-hidden="true"></div>
 
+  <script type="module" src="/js/design.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>
