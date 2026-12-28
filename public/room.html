@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-design="haven-app-v2">
+<html lang="pt-BR" data-design="haven-app-v3">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -26,6 +26,18 @@
       <rect x="15" y="31" width="34" height="23" rx="4" fill="none" stroke="#f5a623" stroke-width="4"/>
       <path d="M28 37.5 L38 42.5 L28 47.5 Z" fill="#f5a623"/>
     </symbol>
+    <symbol id="ico-stage" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m10.5 9 4.5 2.5-4.5 2.5Z" fill="currentColor"/></symbol>
+    <symbol id="ico-chat" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="ico-cast" viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13A1.5 1.5 0 0 0 20 19.5V17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="ico-friends" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 20c.6-3 2.8-4.5 5.5-4.5S13.9 17 14.5 20M16 5.6a3.2 3.2 0 0 1 0 5.8M17.8 15.7c1.5.6 2.4 1.9 2.7 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="ico-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="ico-mic-off" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="ico-speaker" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="ico-speaker-off" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m15.5 9.5 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="ico-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="ico-screen" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 20.5h6M12 17v3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="ico-file" viewBox="0 0 24 24"><path d="M6 3.5h8L19 8v12.5H6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.5 3.5V8.5H19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="ico-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 1 0-6.4-6.4l-1.5 1.5M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 1 0 6.4 6.4l1.5-1.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   </svg>
 
   <!-- Entrada pelo link: se o aparelho ainda não tem perfil, pede nome/cor
@@ -89,6 +101,7 @@
         <span id="room-code-label">------</span>
         <span class="code-chip-hint">copiar</span>
       </button>
+      <button type="button" id="room-top-transmit" class="btn btn-primary btn-small desktop-only" aria-haspopup="dialog">Transmitir</button>
       <button id="leave-room" class="btn btn-ghost btn-small">Sair</button>
     </header>
 
@@ -100,13 +113,7 @@
           <div id="stage-empty" class="stage-empty">
             <svg class="stage-empty-logo" aria-hidden="true"><use href="#haven-logo"/></svg>
             <p id="stage-empty-text">Ninguém transmitindo ainda.</p>
-            <div id="source-actions" class="source-actions">
-              <button id="share-screen" class="btn btn-primary">Transmitir guia ou tela</button>
-              <button id="share-file" class="btn btn-ghost">Transmitir um arquivo</button>
-              <button id="share-link" class="btn btn-ghost">Transmitir um link de vídeo</button>
-              <input id="file-input" type="file" accept="video/*,.mkv,.m4v,.mov,.webm" hidden>
-            </div>
-            <p class="stage-empty-hint">Só quem transmite controla pause, avanço e qualidade.</p>
+            <p class="stage-empty-hint"><span class="mobile-only">Toque em Transmitir aqui embaixo para começar.</span><span class="desktop-only">Clique em Transmitir para começar.</span> Só quem transmite controla o filme.</p>
           </div>
 
           <div id="reactions-layer" class="reactions-layer" aria-hidden="true"></div>
@@ -121,14 +128,14 @@
               <span id="time-label" class="time-label">0:00</span>
             </div>
             <div class="controls-spacer"></div>
-            <button id="btn-mute" class="ctl" title="Mudo do seu aparelho">🔊</button>
+            <button id="btn-mute" class="ctl ctl-icon" title="Mudo do seu aparelho" aria-label="Mudo do seu aparelho"><svg aria-hidden="true"><use href="#ico-speaker"/></svg></button>
             <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume do seu aparelho">
             <!-- Exibição do espectador: Ajustar mostra o quadro inteiro;
                  Preencher dá zoom até cortar as barras pretas do filme. -->
             <button id="btn-display" class="ctl ctl-display" title="Preencher a tela cortando as barras pretas" aria-pressed="false" hidden>Preencher</button>
             <button id="btn-zoom-out" class="ctl ctl-zoom" title="Menos zoom" hidden>−</button>
             <button id="btn-zoom-in" class="ctl ctl-zoom" title="Mais zoom" hidden>+</button>
-            <button id="btn-fullscreen" class="ctl" title="Tela cheia">⛶</button>
+            <button id="btn-fullscreen" class="ctl ctl-icon" title="Tela cheia" aria-label="Tela cheia"><svg aria-hidden="true"><use href="#ico-expand"/></svg></button>
             <button id="btn-stop" class="ctl ctl-danger" title="Encerrar transmissão" hidden>Encerrar</button>
           </div>
         </div>
@@ -159,15 +166,9 @@
         </div>
       </section>
 
-      <div class="room-tabs segmented" role="tablist" aria-label="Painéis da sala">
-        <button type="button" role="tab" data-room-tab="conversa" aria-selected="true">Conversa</button>
-        <button type="button" role="tab" data-room-tab="pessoas" aria-selected="false">Na sala</button>
-        <button type="button" role="tab" data-room-tab="voz" aria-selected="false">Voz</button>
-      </div>
-
       <aside class="side" aria-label="Pessoas e conversa">
         <section class="side-block" data-room-panel="pessoas">
-          <h2>Na sala <span id="people-count" class="people-count"></span></h2>
+          <h2 class="panel-head"><span id="people-count" class="people-count"></span> na sala</h2>
           <ul id="people" class="people"></ul>
         </section>
 
@@ -177,7 +178,6 @@
         </section>
 
         <section class="side-block side-chat" data-room-panel="conversa">
-          <h2>Conversa</h2>
           <div id="poll-card" class="poll-card" hidden></div>
           <div id="chat-log" class="chat-log" aria-live="polite"></div>
           <div id="gif-picker" class="gif-picker" hidden>
@@ -208,10 +208,9 @@
         </section>
 
         <section class="side-block side-voice" data-room-panel="voz" aria-label="Voz da sala">
-          <h2>Voz</h2>
           <p class="section-note">A voz da sala não mistura com o som do filme.</p>
-          <button id="btn-mic" class="btn btn-ghost btn-mic" aria-pressed="false">🔇 Mic mudo — tocar para falar</button>
-          <button id="btn-unlock-audio" class="btn btn-primary btn-mic" hidden>🔊 Liberar som da voz</button>
+          <button id="btn-mic" class="btn btn-ghost btn-mic" aria-pressed="false"><svg aria-hidden="true"><use href="#ico-mic-off"/></svg><span>Mic mudo — tocar para falar</span></button>
+          <button id="btn-unlock-audio" class="btn btn-primary btn-mic" hidden><svg aria-hidden="true"><use href="#ico-speaker"/></svg><span>Liberar som da voz</span></button>
           <label class="voice-volume-row">
             <span>Volume da voz</span>
             <input id="voice-volume" type="range" min="0" max="100" value="100" aria-label="Volume da voz da sala">
@@ -223,12 +222,52 @@
     <footer class="credit">Desenvolvido por <a href="https://iego.onrender.com" target="_blank" rel="noopener">Iego</a></footer>
   </main>
 
+  <!-- Menu inferior único da sala: Transmitir é a ação central e
+       abre a folha de fontes. Sem seleção duplicada no meio da tela. -->
   <nav class="bottom-nav room-nav" aria-label="Navegação da sala">
-    <button type="button" class="nav-item" data-room-nav="palco" aria-current="page"><span class="nav-ico">▶</span><span>Palco</span></button>
-    <button type="button" class="nav-item" data-room-nav="conversa"><span class="nav-ico">💬</span><span>Conversa</span></button>
-    <button type="button" class="nav-item" data-room-nav="pessoas"><span class="nav-ico">👥</span><span>Na sala</span></button>
-    <button type="button" class="nav-item" data-room-nav="voz"><span class="nav-ico">🎙</span><span>Voz</span></button>
+    <button type="button" class="nav-item" data-room-nav="palco">
+      <svg aria-hidden="true"><use href="#ico-stage"/></svg><span>Palco</span>
+    </button>
+    <button type="button" class="nav-item" data-room-nav="conversa" aria-current="page">
+      <svg aria-hidden="true"><use href="#ico-chat"/></svg><span>Conversa</span>
+    </button>
+    <button type="button" class="nav-item nav-center" id="room-nav-transmit" aria-haspopup="dialog">
+      <span class="nav-center-btn"><svg aria-hidden="true"><use href="#ico-cast"/></svg></span>
+      <span>Transmitir</span>
+    </button>
+    <button type="button" class="nav-item" data-room-nav="pessoas">
+      <svg aria-hidden="true"><use href="#ico-friends"/></svg><span>Na sala</span>
+    </button>
+    <button type="button" class="nav-item" data-room-nav="voz">
+      <svg aria-hidden="true"><use href="#ico-mic"/></svg><span>Voz</span>
+    </button>
   </nav>
+
+  <!-- Folha de transmitir da sala: fontes compactas, fecha
+       arrastando para baixo, Esc ou tocando fora. Fechada fica
+       inerte, fora da ordem de foco. -->
+  <div id="room-sheet-backdrop" class="sheet-backdrop" hidden></div>
+  <section id="room-transmit-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="Transmitir" hidden inert>
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <h2 class="section-title">Transmitir</h2>
+    <p class="section-note">Só tu controla pause, avanço e qualidade.</p>
+    <div id="source-actions" class="source-actions">
+      <button id="share-screen" class="btn btn-primary source-row">
+        <svg aria-hidden="true"><use href="#ico-screen"/></svg>
+        <span>Guia ou tela<small>streaming aberto no notebook</small></span>
+      </button>
+      <button id="share-file" class="btn btn-ghost source-row">
+        <svg aria-hidden="true"><use href="#ico-file"/></svg>
+        <span>Um arquivo<small>filme baixado, MKV com PT-BR</small></span>
+      </button>
+      <button id="share-link" class="btn btn-ghost source-row">
+        <svg aria-hidden="true"><use href="#ico-link"/></svg>
+        <span>Um link de vídeo<small>cola o endereço do vídeo</small></span>
+      </button>
+      <input id="file-input" type="file" accept="video/*,.mkv,.m4v,.mov,.webm" hidden>
+    </div>
+    <button id="room-sheet-cancel" class="btn btn-ghost btn-big">Agora não</button>
+  </section>
 
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="voice-audios" class="voice-audios" aria-hidden="true"></div>

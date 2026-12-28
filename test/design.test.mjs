@@ -1,6 +1,8 @@
-// Novo design aprovado (27/12/2026): cara de app padrão CENA/beaten,
-// sem tocar na reprodução. Estes testes travam a camada visual nova
-// e garantem que design.js não encosta em transmissão/voz/qualidade.
+// Design de app v3 (27/12/2026, corrigido pelos prints do iPhone):
+// sala reestruturada como app de verdade, sem tocar na reprodução.
+// Estes testes travam os defeitos dos prints: navegação duplicada,
+// botões gigantes no palco, Enviar caindo de linha, emoji no menu,
+// tela longa rolando e título repetido.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,9 +12,9 @@ const room = readFileSync(new URL('../public/room.html', import.meta.url), 'utf8
 const css = readFileSync(new URL('../public/css/style.css', import.meta.url), 'utf8');
 const design = readFileSync(new URL('../public/js/design.js', import.meta.url), 'utf8');
 
-test('marcador do novo design nas duas páginas', () => {
-  assert.match(home, /data-design="haven-app-v2"/);
-  assert.match(room, /data-design="haven-app-v2"/);
+test('marcador do design v3 nas duas páginas', () => {
+  assert.match(home, /data-design="haven-app-v3"/);
+  assert.match(room, /data-design="haven-app-v3"/);
 });
 
 test('home é app: menu inferior, Transmitir no centro, abas', () => {
@@ -22,16 +24,53 @@ test('home é app: menu inferior, Transmitir no centro, abas', () => {
     assert.match(home, new RegExp(`data-tab="${tab}"`), tab);
     assert.match(home, new RegExp(`data-panel="${tab}"`), tab);
   }
-  assert.match(home, /id="transmit-sheet"/);
+  assert.match(home, /id="transmit-sheet"[^>]*inert/);
   assert.match(home, /id="permanent-card"/);
 });
 
-test('sala tem painéis Conversa/Na sala/Voz e menu inferior no celular', () => {
+test('sala: menu inferior único, sem seleção duplicada nem título repetido', () => {
+  assert.doesNotMatch(room, /data-room-tab/);
+  assert.doesNotMatch(room, /room-tabs/);
+  assert.doesNotMatch(room, /<h2>Conversa<\/h2>/);
+  assert.doesNotMatch(room, /<h2>Voz<\/h2>/);
   for (const panel of ['conversa', 'pessoas', 'voz']) {
     assert.match(room, new RegExp(`data-room-panel="${panel}"`), panel);
-    assert.match(room, new RegExp(`data-room-tab="${panel}"`), panel);
+    assert.match(room, new RegExp(`data-room-nav="${panel}"`), panel);
   }
+  assert.match(room, /data-room-nav="palco"/);
   assert.match(room, /bottom-nav room-nav/);
+});
+
+test('transmitir é ação central que abre folha com as fontes', () => {
+  assert.match(room, /id="room-nav-transmit"/);
+  assert.match(room, /id="room-transmit-sheet"[^>]*inert/);
+  const sheet = room.slice(room.indexOf('id="room-transmit-sheet"'));
+  for (const id of ['share-screen', 'share-file', 'share-link', 'source-actions']) {
+    assert.match(sheet, new RegExp(`id="${id}"`), id);
+  }
+  const stage = room.slice(room.indexOf('id="stage-empty"'), room.indexOf('id="reactions-layer"'));
+  assert.doesNotMatch(stage, /share-screen|source-actions/);
+});
+
+test('menu e controles sem emoji, só ícone SVG desenhado', () => {
+  const nav = room.slice(room.indexOf('bottom-nav room-nav'), room.indexOf('id="room-sheet-backdrop"'));
+  assert.doesNotMatch(nav, /💬|👥|🎙|▶/);
+  assert.match(nav, /#ico-chat/);
+  assert.match(nav, /#ico-cast/);
+  assert.doesNotMatch(room, /🔊|🔇|⛶/);
+  assert.match(design, /mute-peer-btn/);
+  assert.match(design, /ico-mic-off/);
+});
+
+test('chat numa linha só e campos a 16px sem zoom no iPhone', () => {
+  assert.match(css, /\.chat-form \{ display: grid; grid-template-columns: auto auto minmax\(0, 1fr\) auto/);
+  assert.match(css, /font-size: 16px; \/\* 16px: o iPhone não dá zoom/);
+});
+
+test('sala no celular cabe numa tela: página não rola, painel flexível', () => {
+  assert.match(css, /body\[data-page="room"\] \{ height: 100dvh; overflow: hidden; \}/);
+  assert.match(css, /\.side-chat \.chat-log \{ flex: 1; height: auto; min-height: 0; \}/);
+  assert.match(css, /\.bottom-nav\.room-nav \{ display: grid; \}/);
 });
 
 test('preto com âmbar, Inter, sem deslize lateral, menu fixo', () => {
@@ -40,7 +79,13 @@ test('preto com âmbar, Inter, sem deslize lateral, menu fixo', () => {
   assert.match(css, /font-family: "Inter"/);
   assert.match(css, /overflow-x: clip/);
   assert.match(css, /\.bottom-nav \{[^}]*position: fixed/);
-  assert.match(css, /\.segmented \{/);
+});
+
+test('folhas fechadas inertes, Esc e arrastar; papel do estado real', () => {
+  assert.match(design, /sheet\.inert = true/);
+  assert.match(design, /e\.key === 'Escape'/);
+  assert.match(design, /dataset\.role/);
+  assert.doesNotMatch(design, /1080p|Boa noite/);
 });
 
 test('design.js é só visual: nada de reprodução, voz ou qualidade', () => {

@@ -1,4 +1,7 @@
-/* HAVEN — novo design aprovado (27/12/2026): cara de app no padrão
+/* HAVEN — design de app v3 (27/12/2026, corrigido pelos prints do
+   iPhone): sala reestruturada como app, menu inferior único com
+   Transmitir no centro abrindo folha, palco 16:9 limpo, painel
+   cabendo na tela. Cara de app no padrão
    CENA/beaten. Preto com âmbar quente, Inter, menu inferior fixo,
    folhas que fecham arrastando, seleção segmentada, celular curto e
    com respiro. Só camada visual: reprodução/transmissão intactas. */
@@ -163,6 +166,7 @@ img, video { max-width: 100%; }
 .field > span { color: var(--muted); font-size: 0.88rem; font-weight: 600; }
 
 input[type="text"], input[type="email"], input[type="password"], input[type="url"] {
+  font-size: 16px; /* 16px: o iPhone não dá zoom ao focar o campo */
   background: var(--bg-soft);
   border: 1px solid var(--card-border);
   border-radius: 12px;
@@ -307,7 +311,7 @@ input:focus { border-color: var(--amber); }
   padding: 6px calc(6px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(6px + var(--safe-left));
   transform: translateZ(0);
 }
-.bottom-nav.room-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); display: none; }
+.bottom-nav.room-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); display: none; }
 .nav-item {
   display: flex; flex-direction: column; align-items: center; gap: 3px;
   background: none; border: 0;
@@ -317,7 +321,6 @@ input:focus { border-color: var(--amber); }
   border-radius: 12px;
 }
 .nav-item svg { width: 23px; height: 23px; }
-.nav-item .nav-ico { font-size: 1.15rem; line-height: 23px; height: 23px; }
 .nav-item[aria-current="page"] { color: var(--amber-strong); }
 .nav-item:active { transform: scale(0.96); }
 .nav-center { color: var(--text); }
@@ -332,6 +335,8 @@ input:focus { border-color: var(--amber); }
   border: 4px solid var(--bg);
 }
 .nav-center-btn svg { width: 24px; height: 24px; }
+.nav-center-off { opacity: 0.45; }
+.nav-center-off .nav-center-btn { box-shadow: none; }
 
 /* ---------------- folha (bottom sheet) ---------------- */
 .sheet-backdrop {
@@ -400,6 +405,12 @@ input:focus { border-color: var(--amber); }
 }
 .room-brand { display: flex; align-items: center; gap: 9px; letter-spacing: 0.22em; font-size: 0.94rem; }
 .room-logo { width: 32px; height: 32px; }
+.desktop-only { display: none; }
+@media (min-width: 861px) {
+  .desktop-only { display: inline-flex; align-items: center; }
+  span.desktop-only { display: inline; }
+  .mobile-only { display: none; }
+}
 .code-chip {
   margin-left: auto;
   display: flex; align-items: baseline; gap: 8px;
@@ -420,7 +431,6 @@ input:focus { border-color: var(--amber); }
   align-items: start;
   flex: 1; width: 100%;
 }
-.room-tabs { display: none; }
 
 /* palco */
 .stage {
@@ -460,9 +470,9 @@ input:focus { border-color: var(--amber); }
   gap: 13px; text-align: center; padding: 20px;
   background: radial-gradient(520px 300px at 50% 0%, rgba(245, 166, 35, 0.10), transparent 65%);
 }
-.stage-empty-logo { width: 58px; height: 58px; opacity: 0.95; }
+.stage-empty-logo { width: 46px; height: 46px; opacity: 0.95; }
 .stage-empty p { margin: 0; color: var(--muted); }
-.stage-empty-hint { font-size: 0.85rem; }
+.stage-empty-hint { font-size: 0.85rem; max-width: 34ch; line-height: 1.45; }
 .source-actions {
   display: flex; flex-direction: column; gap: 9px;
   width: min(340px, 100%);
@@ -480,6 +490,19 @@ input:focus { border-color: var(--amber); }
   15% { opacity: 1; }
   to { transform: translateY(-46vh) scale(1.15); opacity: 0; }
 }
+
+/* fontes na folha de transmitir: linhas compactas com ícone */
+.sheet .source-actions { width: 100%; }
+.source-row {
+  display: flex; align-items: center; gap: 13px;
+  text-align: left; min-height: 58px; padding: 10px 15px;
+  border-radius: 14px;
+}
+.source-row svg { width: 23px; height: 23px; flex: none; }
+.source-row span { display: flex; flex-direction: column; gap: 1px; font-weight: 700; }
+.source-row small { font-weight: 500; font-size: 0.82rem; opacity: 0.72; }
+.ctl-icon { display: grid; place-items: center; padding: 8px; }
+.ctl-icon svg { width: 22px; height: 22px; display: block; }
 
 /* controles do palco: só o de cada aparelho, sem pausa */
 .controls {
@@ -557,7 +580,12 @@ input:focus { border-color: var(--amber); }
   background: var(--bg-soft); color: var(--text);
   border: 1px solid var(--card-border); border-radius: 999px;
   font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
 }
+.mute-peer-btn svg { width: 16px; height: 16px; flex: none; }
+.people .mic svg { width: 18px; height: 18px; display: block; }
+.people .mic-speaking { color: var(--amber-strong); }
+.panel-head { color: var(--muted); font-size: 13px !important; font-weight: 600 !important; }
 .mute-peer-btn[aria-pressed="true"] { color: #ff8a7a; border-color: rgba(255, 107, 90, 0.55); }
 .people .mute-menu { flex-direction: column; align-items: stretch; gap: 8px; padding-left: 44px; }
 .mute-option {
@@ -580,16 +608,18 @@ input:focus { border-color: var(--amber); }
 .chat-msg { line-height: 1.4; font-size: 0.94rem; overflow-wrap: anywhere; }
 .chat-msg .from { font-weight: 700; margin-right: 6px; }
 .chat-system { color: var(--muted); font-size: 0.85rem; text-align: center; }
-.chat-form { display: flex; gap: 8px; flex-wrap: wrap; }
-.chat-form input { flex: 1 1 130px; min-height: 44px; padding: 10px 12px; }
+.chat-form { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 7px; align-items: stretch; }
+.chat-form input { min-height: 44px; padding: 10px 12px; min-width: 0; }
+.chat-form .btn { padding: 7px 11px; white-space: nowrap; }
 .reaction-row { display: flex; gap: 6px; }
 .reaction-row button {
-  flex: 1; min-height: 44px; font-size: 1.15rem;
+  flex: 1; min-height: 40px; font-size: 1.1rem;
   background: var(--bg-soft); border: 1px solid var(--card-border); border-radius: 12px;
   transition: transform 0.08s ease;
 }
 .reaction-row button:active { transform: scale(0.94); }
-.btn-mic { width: 100%; min-height: 48px; }
+.btn-mic { width: 100%; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 9px; }
+.btn-mic svg { width: 20px; height: 20px; flex: none; }
 .btn-mic.on { border-color: var(--amber); color: var(--amber); }
 .btn-mic.speaking { box-shadow: 0 0 0 3px rgba(245, 166, 35, 0.45); }
 .voice-volume-row {
@@ -693,6 +723,9 @@ input:focus { border-color: var(--amber); }
     box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
   }
   .home { padding-bottom: calc(var(--nav-h) + 52px + var(--safe-bottom)); }
+  /* sala no computador: sem menu inferior, painéis ao lado do palco */
+  .room { padding-bottom: 26px; }
+  .side { max-height: calc(100dvh - 110px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 }
 
 /* notebook baixo: palco não pode empurrar tudo para fora da tela */
@@ -701,45 +734,62 @@ input:focus { border-color: var(--amber); }
   .chat-log { height: 170px; }
 }
 
-/* ---------------- celular ---------------- */
+/* ---------------- celular: sala como app, uma tela só ---------------- */
 @media (max-width: 860px) {
   .home { padding-left: calc(14px + var(--safe-left)); padding-right: calc(14px + var(--safe-right)); }
   .gate { justify-content: flex-start; padding-top: calc(34px + var(--safe-top)); }
   .avatar-grid { grid-template-columns: repeat(auto-fill, 52px); }
   .avatar-option { width: 52px; height: 52px; }
 
+  /* sala cabe na tela: topo compacto, palco 16:9, painel flexível
+     embaixo e menu inferior fixo. A página não rola; quem rola é
+     a conversa ou a lista de pessoas, dentro do painel. */
+  body[data-page="room"] { height: 100dvh; overflow: hidden; }
   .room {
-    padding-left: calc(12px + var(--safe-left));
-    padding-right: calc(12px + var(--safe-right));
-    padding-bottom: calc(var(--nav-h) + 20px + var(--safe-bottom));
+    height: 100dvh; min-height: 0; overflow: hidden;
+    padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right))
+             calc(var(--nav-h) + 14px + var(--safe-bottom)) calc(12px + var(--safe-left));
   }
-  .room-layout { grid-template-columns: minmax(0, 1fr); align-content: start; }
-  .room-tabs { display: grid; }
-  .bottom-nav.room-nav { display: grid; }
-  .side-block.panel-off { display: none !important; }
-  .chat-log { height: 190px; }
-  #volume { display: none; } /* no celular o volume é o botão do aparelho */
-
-  .room-top { gap: 8px; padding-bottom: 10px; }
+  .room .credit { display: none; }
+  .room-top { gap: 8px; padding: 0 0 10px; flex: none; }
   .room-logo { width: 28px; height: 28px; }
   .room-brand { letter-spacing: 0.16em; font-size: 0.9rem; }
   .code-chip { padding: 7px 12px; min-height: 40px; }
   .code-chip span:first-child { letter-spacing: 0.16em; }
+  #leave-room { min-height: 40px; }
 
-  /* palco livre: os três botões de fonte cabem no 16/9 do celular */
-  .stage-empty { gap: 9px; padding: 12px 16px; }
-  .stage-empty-logo { display: none; }
-  .stage-empty p { font-size: 0.92rem; }
-  .stage-empty-hint { display: none; }
-  .source-actions { gap: 8px; width: min(320px, 100%); }
-  .source-actions .btn { min-height: 42px; padding: 9px 16px; font-size: 0.95rem; }
+  .room-layout {
+    display: flex; flex-direction: column;
+    gap: 10px; flex: 1; min-height: 0;
+  }
+  .stage-wrap { flex: none; min-width: 0; }
+  .stage { width: 100%; }
+  .stage-empty { gap: 8px; padding: 14px 18px; }
+  .stage-empty-logo { width: 38px; height: 38px; }
+  .stage-empty p { font-size: 0.94rem; }
+  .stage-under { padding-top: 8px; gap: 6px 12px; }
+  .stage-under:empty { display: none; }
+
+  .side { flex: 1; min-height: 0; gap: 0; }
+  .side[hidden] { display: none !important; }
+  .side-block {
+    height: 100%; min-height: 0;
+    padding: 14px; gap: 10px;
+    animation: haven-rise 0.24s ease both;
+  }
+  .side-block.panel-off { display: none !important; }
+  .side-chat .chat-log { flex: 1; height: auto; min-height: 0; }
+  .people { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+  .side-voice { justify-content: flex-start; }
+  #volume { display: none; } /* no celular o volume é o botão do aparelho */
+
+  .bottom-nav.room-nav { display: grid; }
 
   /* controles proporcionais, sem cobrir o filme */
-  .controls { gap: 8px; padding: 20px 10px calc(10px + var(--safe-bottom)); }
+  .controls { gap: 8px; padding: 20px 10px 10px; }
   .ctl { min-width: 44px; min-height: 44px; padding: 6px 10px; font-size: 0.95rem; }
   .seek-wrap { gap: 8px; }
   .time-label { font-size: 0.78rem; }
-  .stage-under { padding-top: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

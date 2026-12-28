@@ -25,10 +25,10 @@ test('vídeo do palco nasce escondido e sem controles nativos', () => {
   assert.match(css, /\.stage video \{[^}]*pointer-events: none/);
 });
 
-test('palco vazio mostra só os botões de transmitir, vídeo fora', () => {
+test('palco vazio limpo, fontes na folha de transmitir, vídeo fora', () => {
   assert.match(app, /video\.hidden = !streaming/);
   assert.match(css, /#room\[data-role="livre"\] #stage-video/);
-  for (const label of ['Transmitir guia ou tela', 'Transmitir um arquivo', 'Transmitir um link de vídeo']) {
+  for (const label of ['Guia ou tela', 'Um arquivo', 'Um link de vídeo']) {
     assert.match(html, new RegExp(label));
   }
 });
