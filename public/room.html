@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-design="haven-app-v4">
+<html lang="pt-BR" data-design="haven-app-v5">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -28,7 +28,7 @@
     </symbol>
     <symbol id="ico-stage" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m10.5 9 4.5 2.5-4.5 2.5Z" fill="currentColor"/></symbol>
     <symbol id="ico-chat" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
-    <symbol id="ico-cast" viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13A1.5 1.5 0 0 0 20 19.5V17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="ico-cast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M8.6 8.6a4.8 4.8 0 0 0 0 6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ico-friends" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 20c.6-3 2.8-4.5 5.5-4.5S13.9 17 14.5 20M16 5.6a3.2 3.2 0 0 1 0 5.8M17.8 15.7c1.5.6 2.4 1.9 2.7 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
     <symbol id="ico-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
     <symbol id="ico-mic-off" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -145,6 +145,7 @@
           <!-- Qualidade fora do palco: nada técnico sobre o filme,
                principalmente em tela cheia. -->
           <div id="quality-info" class="quality-info" hidden></div>
+          <div id="version-note" class="version-note" hidden></div>
           <div id="quality-panel" class="quality-panel" hidden>
             <label>
               Qualidade
@@ -193,10 +194,10 @@
             <button class="btn btn-primary btn-small" type="submit">Criar enquete</button>
           </form>
           <form id="chat-form" class="chat-form">
-            <button id="btn-gif" class="btn btn-ghost btn-small" type="button" title="Enviar GIF">GIF</button>
-            <button id="btn-poll" class="btn btn-ghost btn-small" type="button" title="Criar enquete">Enquete</button>
-            <input id="chat-input" type="text" maxlength="500" placeholder="Escreve aí…" autocomplete="off">
-            <button class="btn btn-primary btn-small" type="submit">Enviar</button>
+            <button id="btn-gif" class="chat-tool" type="button" title="Enviar GIF" aria-label="Enviar GIF">GIF</button>
+            <button id="btn-poll" class="chat-tool" type="button" title="Criar enquete" aria-label="Criar enquete"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+            <input id="chat-input" type="text" maxlength="500" placeholder="Mensagem…" autocomplete="off" enterkeyhint="send">
+            <button class="chat-send" type="submit" aria-label="Enviar mensagem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </form>
           <div class="reaction-row" aria-label="Reações">
             <button data-reaction="❤️">❤️</button>
@@ -209,7 +210,7 @@
 
         <section class="side-block side-voice" data-room-panel="voz" aria-label="Voz da sala">
           <p class="section-note">A voz da sala não mistura com o som do filme.</p>
-          <button id="btn-mic" class="btn btn-ghost btn-mic" aria-pressed="false"><svg aria-hidden="true"><use href="#ico-mic-off"/></svg><span>Mic mudo — tocar para falar</span></button>
+          <button id="btn-mic" class="btn btn-ghost btn-mic" aria-pressed="false"><span class="mic-ico"><svg aria-hidden="true"><use href="#ico-mic-off"/></svg></span><span>Ligar microfone</span></button>
           <button id="btn-unlock-audio" class="btn btn-primary btn-mic" hidden><svg aria-hidden="true"><use href="#ico-speaker"/></svg><span>Liberar som da voz</span></button>
           <label class="voice-volume-row">
             <span>Volume da voz</span>

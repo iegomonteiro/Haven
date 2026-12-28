@@ -123,7 +123,7 @@ test('fiação da voz: play no iOS, volume, quem fala, sem renegociar', () => {
   assert.match(app, /btn-unlock-audio/);
   assert.match(app, /voice-volume/);
   assert.match(app, /startLevelMeter/);
-  assert.match(app, /Mic ligado/);
+  assert.match(app, /Microfone ligado/);
   assert.match(app, /new MicController/); // intenção separada da faixa
   assert.match(rtc, /replaceTrack/);
   assert.match(rtc, /restartIce/);
@@ -131,4 +131,20 @@ test('fiação da voz: play no iOS, volume, quem fala, sem renegociar', () => {
   assert.match(room, /id="voice-volume"/);
   assert.doesNotMatch(room, /id="voice-audios" hidden/);
   assert.match(css, /\.people li\.speaking/);
+});
+
+// Eco da voz na transmissão (26/12/2026): compartilhar tela
+// inteira/janela captura o som do SISTEMA, com a voz da sala dentro.
+// A guarda abaixa a faixa transmitida enquanto alguém fala; na guia
+// o áudio é só da guia e nada disso entra.
+test('fiação: guarda anti-eco só fora da guia, voz separada', () => {
+  const app = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  assert.match(app, /systemAudio: 'include'/);
+  assert.match(app, /surface !== 'browser' && guardSystemAudio\(stream\)/);
+  assert.match(app, /state\.speaking\]\.some\(\(id\) => id !== state\.selfId\)/);
+  assert.match(app, /ducked \? 0\.03 : 1/);
+  assert.match(app, /stopScreenGuards\(\)/);
+  // Filme segue música sem processamento de voz; mic segue voz.
+  assert.equal(FILM_AUDIO_CONSTRAINTS.echoCancellation, false);
+  assert.equal(VOICE_AUDIO_CONSTRAINTS.echoCancellation, true);
 });

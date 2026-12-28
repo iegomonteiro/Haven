@@ -218,7 +218,8 @@ function syncIcons() {
   if (mic && /🎙️|🔇|⏳/.test(mic.textContent)) {
     const text = mic.textContent.replace(/🎙️|🔇|⏳/g, '').trim();
     const off = mic.textContent.includes('🔇');
-    iconify(mic, off ? ICONS.micOff : ICONS.mic, text);
+    const html = `<span class="mic-ico">${off ? ICONS.micOff : ICONS.mic}</span><span>${text}</span>`;
+    if (mic.innerHTML !== html) mic.innerHTML = html;
   }
   for (const btn of document.querySelectorAll('.mute-peer-btn')) {
     if (btn.textContent.includes('🔇')) {
@@ -248,3 +249,22 @@ if ($('room')) {
   observer.observe($('room'), { childList: true, subtree: true, characterData: true });
   syncIcons();
 }
+
+
+// ---------------- teclado do iPhone ----------------
+// Com o teclado aberto a sala encolhe para a altura visível e o
+// menu inferior some: o campo de mensagem fica logo acima do
+// teclado, sem ser empurrado nem escondido.
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const syncViewport = () => {
+    document.documentElement.style.setProperty('--app-h', `${vv.height}px`);
+    document.body.classList.toggle('keyboard-open', vv.height < window.innerHeight * 0.78);
+  };
+  vv.addEventListener('resize', syncViewport);
+  vv.addEventListener('scroll', syncViewport);
+  syncViewport();
+}
+$('chat-input')?.addEventListener('focus', () => {
+  setTimeout(() => $('chat-log')?.scrollTo({ top: $('chat-log').scrollHeight }), 300);
+});

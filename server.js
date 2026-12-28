@@ -41,7 +41,8 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), display-capture=(self), fullscreen=(self)');
   next();
 });
-app.get('/healthz', (req, res) => res.json({ ok: true, app: 'haven' }));
+const BUILD = 'haven-app-v5';
+app.get('/healthz', (req, res) => res.json({ ok: true, app: 'haven', build: BUILD }));
 
 const publicDir = path.join(__dirname, 'public');
 const sendPage = (res, file) => {
@@ -180,7 +181,7 @@ function publicPeer(peer) {
     // Mutado na sala por quem transmite: todos veem o estado, e o
     // aparelho da pessoa desliga o próprio mic ao receber o aviso.
     roomMuted: Boolean(peer.roomMuted),
-    avatarStyle: peer.avatarStyle || '', avatarSeed: peer.avatarSeed || '',
+    avatarStyle: peer.avatarStyle || '', avatarSeed: peer.avatarSeed || '', build: peer.build || '',
     userId: peer.userId || '',
   };
 }
@@ -284,6 +285,7 @@ wss.on('connection', (ws) => {
         // mesma sessão substitui a presença antiga em vez de duplicar
         // a pessoa na lista (ou deixar um fantasma até o heartbeat).
         peer.sessionId = cleanSeed(msg.sessionId);
+        peer.build = cleanSeed(msg.build);
 
         let room;
         if (msg.type === 'create') {
@@ -317,6 +319,7 @@ wss.on('connection', (ws) => {
         room.peers.set(peer.id, peer);
         send(peer, {
           type: 'joined',
+          build: BUILD,
           selfId: peer.id,
           room: room.code,
           peers: [...room.peers.values()].map(publicPeer),

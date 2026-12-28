@@ -204,7 +204,7 @@ function connect(hello) {
   state.ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws.addEventListener('open', () => {
     reconnectDelay = 1000;
-    send({ ...hello, sessionId: sessionId() });
+    send({ ...hello, sessionId: sessionId(), build: document.documentElement.dataset.design || '' });
   });
   state.ws.addEventListener('message', (event) => {
     try { handleMessage(JSON.parse(event.data)); } catch { /* mensagem inválida */ }
@@ -249,6 +249,7 @@ function handleMessage(msg) {
       state.playback = msg.state;
       state.roomName = msg.roomName || '';
       state.poll = msg.poll || null;
+      state.serverBuild = msg.build || '';
       mesh.setSelf(msg.selfId);
       mesh.setFilmStreamId(msg.stream?.streamId ?? state.localStream?.id ?? null);
       if (rejoining) mesh.resetPeers(); // pares antigos morreram com o id antigo
@@ -572,6 +573,27 @@ const video = $('stage-video');
 video.controls = false;
 video.removeAttribute('controls');
 
+
+// Versão velha presa na sala (print 22:05: preto + 540p depois do
+// deploy): dizer com clareza de quem é a sessão antiga, em vez de
+// parecer que a correção não funcionou.
+function renderVersionNote() {
+  const note = $('version-note');
+  if (!note) return;
+  const mine = document.documentElement.dataset.design || '';
+  let text = '';
+  if (state.serverBuild && mine && state.serverBuild !== mine) {
+    text = 'Este aparelho está numa versão antiga do HAVEN. Recarrega a página para atualizar.';
+  } else if (someoneStreaming() && !isStreamer()) {
+    const streamer = state.peers.find((p) => p.id === state.streamerId);
+    if (streamer && streamer.build !== mine) {
+      text = `${streamer.name} está transmitindo de uma versão antiga do HAVEN. Recarregar lá e transmitir de novo resolve a tela preta e a qualidade travada.`;
+    }
+  }
+  note.textContent = text;
+  note.hidden = !text;
+}
+
 function renderStage() {
   const streaming = someoneStreaming();
   const mine = isStreamer();
@@ -579,6 +601,7 @@ function renderStage() {
   // Papel explícito na tela: o CSS usa isto para cada papel ver só
   // os próprios controles (transmitindo / espectador / palco livre).
   $('room').dataset.role = !streaming ? 'livre' : mine ? 'transmitindo' : 'espectador';
+  renderVersionNote();
 
   video.hidden = !streaming; // sem transmissão, sem elemento p/ o iOS enfeitar
   $('stage-empty').hidden = streaming;
@@ -1827,10 +1850,10 @@ const mic = new MicController({
 function renderMicButton() {
   const button = $('btn-mic');
   const labels = {
-    on: '🎙️ Mic ligado — tocar para mutar',
+    on: '🎙️ Microfone ligado',
     restoring: '⏳ Restaurando mic… — tocar para mutar',
-    blocked: '🎙️ Mic pausado pelo aparelho — tocar para voltar',
-    off: '🔇 Mic mudo — tocar para falar',
+    blocked: '🎙️ Mic pausado — tocar para voltar',
+    off: '🔇 Ligar microfone',
   };
   button.textContent = labels[state.micStatus] ?? labels.off;
   button.classList.toggle('on', state.micStatus === 'on' || state.micStatus === 'restoring');

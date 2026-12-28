@@ -13,8 +13,8 @@ const css = readFileSync(new URL('../public/css/style.css', import.meta.url), 'u
 const design = readFileSync(new URL('../public/js/design.js', import.meta.url), 'utf8');
 
 test('marcador do design v3 nas duas páginas', () => {
-  assert.match(home, /data-design="haven-app-v4"/);
-  assert.match(room, /data-design="haven-app-v4"/);
+  assert.match(home, /data-design="haven-app-v5"/);
+  assert.match(room, /data-design="haven-app-v5"/);
 });
 
 test('home é app: menu inferior, Transmitir no centro, abas', () => {
@@ -63,7 +63,7 @@ test('menu e controles sem emoji, só ícone SVG desenhado', () => {
 });
 
 test('chat numa linha só e campos a 16px sem zoom no iPhone', () => {
-  assert.match(css, /\.chat-form \{ display: grid; grid-template-columns: auto auto minmax\(0, 1fr\) auto/);
+  assert.match(css, /\.chat-form \{\n  display: flex; align-items: center;/);
   assert.match(css, /font-size: 16px; \/\* 16px: o iPhone não dá zoom/);
 });
 
@@ -93,4 +93,31 @@ test('design.js é só visual: nada de reprodução, voz ou qualidade', () => {
     'captureStream', 'addTrack', 'removeTrack', 'packetization', 'bitrate']) {
     assert.doesNotMatch(design, new RegExp(forbidden), forbidden);
   }
+});
+
+test('v5: centralização mobile, painel na mesma largura do palco', () => {
+  assert.match(css, /\.room-layout \{ align-items: stretch; \}/);
+  assert.match(css, /\.stage-wrap, \.side \{ width: 100%; \}/);
+});
+
+test('v5: microfone compacto sem emoji e sem bloco gigante', () => {
+  assert.match(room, /class="mic-ico"/);
+  assert.match(room, /Ligar microfone/);
+  assert.doesNotMatch(room, /Mic mudo — tocar para falar/);
+  assert.match(css, /\.btn-mic \{\n  width: auto; align-self: center;/);
+});
+
+test('v5: campo de mensagem confortável e teclado não esconde', () => {
+  assert.match(room, /class="chat-send"/);
+  assert.match(room, /enterkeyhint="send"/);
+  assert.match(css, /body\.keyboard-open \.bottom-nav \{ display: none !important; \}/);
+  assert.match(design, /visualViewport/);
+});
+
+test('v5: versão antiga na sala é anunciada, não silenciosa', () => {
+  const app = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  assert.match(server, /const BUILD = 'haven-app-v5'/);
+  assert.match(app, /versão antiga do HAVEN/);
+  assert.match(room, /id="version-note"/);
 });
