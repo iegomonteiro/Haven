@@ -13,8 +13,8 @@ const css = readFileSync(new URL('../public/css/style.css', import.meta.url), 'u
 const design = readFileSync(new URL('../public/js/design.js', import.meta.url), 'utf8');
 
 test('marcador do design v3 nas duas páginas', () => {
-  assert.match(home, /data-design="haven-app-v6"/);
-  assert.match(room, /data-design="haven-app-v6"/);
+  assert.match(home, /data-design="haven-app-v7"/);
+  assert.match(room, /data-design="haven-app-v7"/);
 });
 
 test('home é app: menu inferior, Transmitir no centro, abas', () => {
@@ -117,7 +117,7 @@ test('v5: campo de mensagem confortável e teclado não esconde', () => {
 test('v5: versão antiga na sala é anunciada, não silenciosa', () => {
   const app = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
   const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-  assert.match(server, /const BUILD = 'haven-app-v6'/);
+  assert.match(server, /const BUILD = 'haven-app-v7'/);
   assert.match(app, /versão antiga do HAVEN/);
   assert.match(room, /id="version-note"/);
 });

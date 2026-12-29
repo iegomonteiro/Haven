@@ -15,14 +15,20 @@ const room = readFileSync(new URL('../public/room.html', import.meta.url), 'utf8
 const codec = (mimeType, fmtp = '') => ({ mimeType, sdpFmtpLine: fmtp });
 
 test('oferta de vídeo nunca inclui H.264 packetization-mode=0', () => {
+  // Lista como o Chrome entrega: cada RTX logo depois do codec dele.
   const ordered = orderVideoCodecs([
-    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=640c34'),
-    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f'),
-    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c34'),
-    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d0032'),
-    codec('video/VP9', 'profile-id=0'),
     codec('video/VP8'),
-    codec('video/rtx'),
+    codec('video/rtx', 'apt=96'),
+    codec('video/VP9', 'profile-id=0'),
+    codec('video/rtx', 'apt=98'),
+    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=640c34'),
+    codec('video/rtx', 'apt=102'),
+    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f'),
+    codec('video/rtx', 'apt=127'),
+    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640c34'),
+    codec('video/rtx', 'apt=125'),
+    codec('video/H264', 'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d0032'),
+    codec('video/rtx', 'apt=123'),
     codec('video/red'),
   ]);
   assert.deepEqual(ordered.map((c) => c.sdpFmtpLine || c.mimeType), [
@@ -30,7 +36,11 @@ test('oferta de vídeo nunca inclui H.264 packetization-mode=0', () => {
     'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d0032',
     'level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
     'video/VP8',
-    'video/rtx',
+    // RTX só dos codecs mantidos: nada de apt de VP9/mode=0 removido.
+    'apt=96',
+    'apt=127',
+    'apt=125',
+    'apt=123',
   ]);
 });
 

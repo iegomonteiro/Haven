@@ -1,9 +1,10 @@
 // HAVEN — interface e fluxo da sala.
 //
 // Regras que a interface mostra (e o servidor garante):
-// - Palco limpo: play/pausa não existe em aparelho nenhum, quem
-//   controla é o reprodutor de quem transmite. Avanço/encerrar/
-//   qualidade só para quem transmite.
+// - Palco limpo para quem assiste: play/pausa não existe no
+//   aparelho dele. Quem transmite arquivo/link controla o player
+//   daqui (play/pausa, ±10s, avanço, encerrar, qualidade); na
+//   captura de tela/guia manda o reprodutor de origem.
 // - Quem assiste controla só o próprio aparelho: volume, mudo, tela cheia.
 // - A qualidade calibra e trava no melhor degrau estável (quality.js);
 //   a informação dela fica fora do palco — tela cheia é só o filme.
@@ -21,6 +22,7 @@ import { FilmAudioEngine } from './filmaudio.js';
 import { initProfileForm, loadProfile } from './profile.js';
 import { avatarUrl } from './account.js';
 import { assumedBars, detectBars, fillTransform, isBlackFrame, mergeBarSamples } from './display.js';
+import { canControlPlayback, clampSeekTime, formatPlaybackTime } from './player.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -91,15 +93,6 @@ function toast(text) {
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 3400);
-}
-
-function fmtTime(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-  const s = Math.floor(seconds);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rest = String(s % 60).padStart(2, '0');
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${rest}` : `${m}:${rest}`;
 }
 
 function send(msg) {
@@ -569,8 +562,8 @@ function renderPeople() {
 // ------------------------------------------------------------ palco
 const video = $('stage-video');
 // Sem controles nativos nunca: o iOS desenha um play gigante sobre
-// vídeo vazio/pausado, e quem assiste não pausa nada — o reprodutor
-// de quem transmite toca o barco.
+// vídeo vazio/pausado, e quem assiste não pausa nada. Os controles
+// do player são os nossos, só para quem transmite arquivo/link.
 video.controls = false;
 video.removeAttribute('controls');
 
@@ -625,17 +618,31 @@ function renderStage() {
     ? `<strong>Você está transmitindo</strong>${title}`
     : `<strong>${streamer?.name ?? 'Alguém'}</strong> está transmitindo${title}`;
 
-  // Controles da transmissão: só para quem transmite.
+  // Controles da transmissão: só para quem transmite. Os do player
+  // (play/pausa, ±10s, barra, tempo) só em arquivo/link — captura
+  // de tela/guia não ganha botão, lá manda o reprodutor de origem.
+  const playerControls = canControlPlayback({ isStreamer: mine, source: state.localSource });
   $('btn-stop').hidden = !mine;
-  $('seek-wrap').hidden = !(mine && state.localSource !== 'screen');
+  $('seek-wrap').hidden = !playerControls;
   $('quality-panel').hidden = !mine;
-  $('audio-panel').hidden = !(mine && state.localSource !== 'screen');
+  $('audio-panel').hidden = !playerControls;
   applyDisplayMode();
   renderPlayback();
   showControls();
 }
 
+// Ícone do play/pausa segue o estado REAL do vídeo, não o último
+// clique: pausa por outro caminho (fim do filme, sistema) troca o
+// ícone igual, pelos eventos do elemento.
+function renderPlayPause() {
+  const paused = video.paused || video.ended;
+  $('play-pause-icon').setAttribute('href', paused ? '#ico-play' : '#ico-pause');
+  $('btn-play-pause').title = paused ? 'Tocar' : 'Pausar';
+  $('btn-play-pause').setAttribute('aria-label', paused ? 'Tocar' : 'Pausar');
+}
+
 function renderPlayback() {
+  renderPlayPause();
   const playing = state.playback?.playing ?? true;
   if (state.playback?.duration > 0) {
     const elapsed = playing ? (Date.now() - state.playback.at) / 1000 : 0;
@@ -643,12 +650,13 @@ function renderPlayback() {
     if (document.activeElement !== $('seek')) {
       $('seek').value = String(Math.round((time / state.playback.duration) * 1000));
     }
-    $('time-label').textContent = `${fmtTime(time)} / ${fmtTime(state.playback.duration)}`;
+    $('time-label').textContent =
+      `${formatPlaybackTime(time)} / ${formatPlaybackTime(state.playback.duration)}`;
   } else {
     $('time-label').textContent = '';
   }
 }
-setInterval(() => { if (someoneStreaming() && !isStreamer()) renderPlayback(); }, 1000);
+setInterval(() => { if (someoneStreaming()) renderPlayback(); }, 1000);
 
 // Controles somem sozinhos no modo imersivo, voltam ao tocar.
 function showControls() {
@@ -793,7 +801,10 @@ async function startStreaming(source, stream, title) {
   // Como no LOGE: toda transmissão calibra do topo (1080p30) e
   // desce rápido só com prova de sufoco, sem teto por espectador.
   // Nascer em 864p e cair para 720p com 2 iPhones era o borrão.
-  state.quality.reset(0);
+  // Exceção: trava manual escolhida por quem transmite é ordem
+  // dele e sobrevive ao começo — apagar no reset tirava a rota de
+  // fuga de nascer já no degrau que o notebook aguenta.
+  if (!state.quality.manual) state.quality.reset(0);
   state.quality.setViewers(Math.max(1, state.peers.length - 1));
   state.lastSample = null;
   await mesh.applyStep(state.quality.step);
@@ -1234,11 +1245,52 @@ function broadcastState(action = 'state') {
 }
 setInterval(() => { if (isStreamer() && state.localSource !== 'screen') broadcastState('state'); }, 2000);
 
-$('seek').addEventListener('change', () => {
-  if (!isStreamer() || state.localSource === 'screen' || !Number.isFinite(video.duration)) return;
-  video.currentTime = ($('seek').value / 1000) * video.duration;
+// Controles essenciais do player de arquivo/link. Tudo passa pelo
+// próprio elemento de vídeo — é o mesmo caminho de sempre: o motor
+// de áudio PT-BR escuta pause/playing/seeking/seeked do elemento,
+// então pausar pausa o áudio junto, retomar retoma sincronizado e
+// ±10s/barra invalidam o trecho antigo sem áudio órfão (21/12).
+const playerControlsOn = () =>
+  canControlPlayback({ isStreamer: isStreamer(), source: state.localSource });
+
+function seekTo(time) {
+  video.currentTime = time;
   broadcastState('seek');
+  renderPlayback();
+  showControls();
+}
+
+$('btn-play-pause').addEventListener('click', async () => {
+  if (!playerControlsOn()) return;
+  if (video.paused || video.ended) {
+    if (video.ended) video.currentTime = 0; // filme acabou: recomeça
+    await video.play().catch(() => {});
+  } else {
+    video.pause();
+  }
+  renderPlayPause();
+  showControls();
 });
+$('btn-back10').addEventListener('click', () => {
+  if (!playerControlsOn()) return;
+  seekTo(clampSeekTime(video.currentTime, -10, video.duration));
+});
+$('btn-forward10').addEventListener('click', () => {
+  if (!playerControlsOn()) return;
+  seekTo(clampSeekTime(video.currentTime, 10, video.duration));
+});
+$('seek').addEventListener('change', () => {
+  if (!playerControlsOn() || !Number.isFinite(video.duration)) return;
+  seekTo(($('seek').value / 1000) * video.duration);
+});
+// Pausa/play por qualquer caminho (botão, fim do filme, sistema):
+// ícone e sala acompanham o estado real do elemento.
+for (const event of ['play', 'pause', 'ended']) {
+  video.addEventListener(event, () => {
+    renderPlayPause();
+    if (playerControlsOn()) broadcastState(video.paused ? 'pause' : 'play');
+  });
+}
 
 // Volume e mudo: do próprio aparelho, para todo mundo. No modo
 // decodificado, o elemento fica mudo (faixa padrão) e quem manda no
@@ -1272,7 +1324,7 @@ $('btn-mute').addEventListener('click', () => {
 // preenche a tela deitado mesmo com a rotação travada. Se a pessoa
 // girar o aparelho de verdade, o giro CSS sai sozinho. Sair volta
 // ao normal. Vale para quem assiste e para quem transmite no
-// celular; o palco continua limpo, sem pausa.
+// celular; os controles somem sozinhos como sempre.
 function updateImmersiveRotation() {
   const stage = $('stage');
   const portrait = window.innerHeight > window.innerWidth;
@@ -1666,10 +1718,12 @@ STEPS.forEach((step, index) => {
 });
 
 qualitySelect.addEventListener('change', async () => {
-  if (!isStreamer()) return;
+  // A trava escolhida aqui sobrevive ao parar/recomeçar
+  // (startStreaming preserva manual): quem sabe que o notebook
+  // não aguenta o topo trava o degrau uma vez e recomeça nele.
   if (qualitySelect.value === 'auto') state.quality.setAuto();
   else state.quality.setManual(Number(qualitySelect.value));
-  await mesh.applyStep(state.quality.step);
+  if (isStreamer()) await mesh.applyStep(state.quality.step);
   renderQualityInfo();
 });
 

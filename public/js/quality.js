@@ -70,6 +70,7 @@ export class QualityLock {
     this.nearCount = 0;
     this.collapseCount = 0;
     this.stressCount = 0;
+    this.zeroCount = 0; // segundos seguidos com 0 fps codificado + limitação
     this.grace = 2; // rampa do codificador/captura: leitura daqui não derruba
   }
 
@@ -82,6 +83,7 @@ export class QualityLock {
     this.stepIndex = Math.min(Math.max(stepIndex, 0), STEPS.length - 1);
     this.stableCount = 0;
     this.collapseCount = 0;
+    this.zeroCount = 0;
   }
 
   /** Volta para a calibração automática a partir do degrau atual. */
@@ -92,6 +94,7 @@ export class QualityLock {
     this.nearCount = 0;
     this.collapseCount = 0;
     this.stressCount = 0;
+    this.zeroCount = 0;
     this.grace = 1;
   }
 
@@ -130,6 +133,7 @@ export class QualityLock {
     this.nearCount = 0;
     this.collapseCount = 0;
     this.stressCount = 0;
+    this.zeroCount = 0;
     this.grace = 0; // codificador já andando: sem nova rampa a cada degrau
     return 'dropped';
   }
@@ -201,6 +205,25 @@ export class QualityLock {
     const stressed = !hasSignals || motionCollapse || encoderBehind
       || (fps >= 4 && (limited || encodeHeavy || discarding))
       || lowFpsCollapse;
+
+    // Codificador entregando ZERO quadro com limitação de CPU/banda
+    // sustentada não é cena parada: cena parada/pausa ainda entrega
+    // ~1 quadro/s (o quadro parado), zero é o envio sufocado no
+    // degrau atual — tela preta nos iPhones com a calibração presa
+    // no topo esperando uma cena "andar". Três segundos assim e
+    // desce degrau, mesmo travado; é a rota de fuga do 1080p30
+    // quando o notebook/rede não sustentam o degrau de partida.
+    if (!signals?.paused && fps === 0 && limited) {
+      this.zeroCount += 1;
+      if (this.zeroCount >= 3) {
+        this.zeroCount = 0;
+        return this.stepIndex >= AUTO_FLOOR
+          ? this.#drop(true)
+          : this.#drop(false, Math.min(2, AUTO_FLOOR - this.stepIndex));
+      }
+      return this.locked ? 'locked' : 'waiting';
+    }
+    if (fps > 0) this.zeroCount = 0;
 
     // Fonte pausada/estática: o codificador pula quadro porque não há
     // quadro novo, não porque não aguenta — não importa o sourceFps

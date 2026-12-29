@@ -224,3 +224,23 @@ test('salto de calibração não atravessa o piso prático de uma vez', () => {
   feed(lock, 5, 3, cpu); // rampa + desabando: desce só até 720p
   assert.equal(lock.step.label, '720p24');
 });
+
+// Tela preta de 28/12/2026: codificador sufocado no degrau de
+// partida entregando ZERO quadro com limitação de banda/CPU era
+// lido como cena parada para sempre — a calibração nunca descia
+// do 1080p30 e o iPhone ficava preto. Cena parada/pausa entrega
+// ~1 fps; zero sustentado com limitação desce degrau.
+test('zero fps codificado com limitação sustentada desce degrau', () => {
+  const lock = new QualityLock();
+  const stalled = { limitation: 'bandwidth', sourceFps: 30, encodeMs: null, discarded: 0, cpuMs: 0 };
+  feed(lock, 0, 2, stalled);
+  assert.equal(lock.step.label, '1080p30'); // ainda não: pode ser rampa
+  feed(lock, 0, 1, stalled);
+  assert.equal(lock.step.label, '864p24'); // desabando: pula um, sem atravessar o piso
+  feed(lock, 0, 3, stalled);
+  assert.equal(lock.step.label, '720p24');
+  // Pausado de verdade (sinal paused) nunca desce por zero fps.
+  const paused = new QualityLock();
+  feed(paused, 0, 10, { limitation: 'cpu', sourceFps: 0, paused: true });
+  assert.equal(paused.step.label, '1080p30');
+});

@@ -41,6 +41,7 @@
 #room[data-role="espectador"] #audio-panel,
 #room[data-role="espectador"] #btn-stop,
 #room[data-role="espectador"] #seek-wrap,
+#room[data-role="espectador"] .ctl-player,
 #room[data-role="transmitindo"] #source-actions,
 #room[data-role="transmitindo"] #btn-display,
 #room[data-role="transmitindo"] .ctl-zoom,
@@ -504,10 +505,12 @@ input:focus { border-color: var(--amber); }
 .ctl-icon { display: grid; place-items: center; padding: 8px; }
 .ctl-icon svg { width: 22px; height: 22px; display: block; }
 
-/* controles do palco: só o de cada aparelho, sem pausa */
+/* controles do palco: espectador só com o do aparelho dele; quem
+   transmite arquivo/link ganha a linha do player (play/pausa,
+   ±10s, barra e tempo) acima da linha de volume/tela cheia. */
 .controls {
   position: absolute; left: 0; right: 0; bottom: 0;
-  display: flex; align-items: center; gap: 9px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 9px;
   padding: 26px 14px calc(12px + var(--safe-bottom));
   background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.88));
   transition: opacity 0.25s ease;
@@ -524,9 +527,16 @@ input:focus { border-color: var(--amber); }
 }
 .ctl-danger { color: var(--danger); font-weight: 700; }
 .controls-spacer { flex: 1; }
-.seek-wrap { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.seek-wrap {
+  display: flex; align-items: center; gap: 10px;
+  flex: 1 1 100%; order: -1; min-width: 0;
+}
 .seek-wrap input { flex: 1; min-width: 0; accent-color: var(--amber); }
-.time-label { color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.ctl-player { flex: none; }
+.time-label {
+  color: var(--muted); font-size: 0.85rem; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 #volume { width: 84px; accent-color: var(--amber); }
 
 .stage-under {

@@ -42,7 +42,20 @@ export function orderVideoCodecs(codecs) {
       && /packetization-mode=1/.test(fmtp(c)))
     .sort((a, b) => profileRank(b) - profileRank(a));
   const vp8 = (codecs ?? []).filter((c) => c.mimeType.toLowerCase() === 'video/vp8');
-  const rtx = (codecs ?? []).filter((c) => c.mimeType.toLowerCase() === 'video/rtx');
+  // RTX só do codec que ficou: na lista de capacidades cada RTX vem
+  // logo depois do codec dele (apt=...), então RTX de VP9/AV1 e do
+  // H.264 mode=0 removido não pode entrar na oferta apontando para
+  // um payload que não existe nela.
+  const kept = new Set([...h264, ...vp8]);
+  const rtx = [];
+  let previous = null;
+  for (const codec of codecs ?? []) {
+    if (codec.mimeType.toLowerCase() === 'video/rtx') {
+      if (previous && kept.has(previous)) rtx.push(codec);
+    } else {
+      previous = codec;
+    }
+  }
   return [...h264, ...vp8, ...rtx];
 }
 

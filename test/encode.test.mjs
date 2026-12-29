@@ -59,3 +59,9 @@ test('H.264 perfil alto negociado antes de Main/Baseline', () => {
   assert.match(rtc, /profile-level-id=/);
   assert.match(rtc, /64: 3, '4d': 2, 42: 1/);
 });
+
+test('trava manual sobrevive ao parar e recomeçar', () => {
+  // reset(0) incondicional apagava a escolha manual de quem
+  // transmite a cada transmissão nova — sem rota de fuga do topo.
+  assert.match(app, /if \(!state\.quality\.manual\) state\.quality\.reset\(0\)/);
+});

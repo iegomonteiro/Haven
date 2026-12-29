@@ -41,7 +41,7 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), display-capture=(self), fullscreen=(self)');
   next();
 });
-const BUILD = 'haven-app-v6';
+const BUILD = 'haven-app-v7';
 app.get('/healthz', (req, res) => res.json({ ok: true, app: 'haven', build: BUILD }));
 
 const publicDir = path.join(__dirname, 'public');
